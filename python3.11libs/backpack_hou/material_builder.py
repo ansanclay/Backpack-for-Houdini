@@ -3,46 +3,64 @@
 Two entry points
 ────────────────
 add_texture_to_active_builder(abs_path, sub_type)
-    Adds a single redshift::TextureSampler to whatever RS Material Builder
-    network is currently open in the Network Editor.
+    Adds a single redshift::TextureSampler to whatever VOP network is
+    currently open in the Network Editor.
+    Node is named  rsTexture_<filename_stem>  (not the sub_type label).
 
 build_rs_material(mat_name, maps, parent_path="/mat")
-    Creates a full redshift_vopnet with redshift::OpenPBRSurface wired to
-    all supplied texture maps.
+    Creates a full redshift_vopnet with redshift::OpenPBRSurface (or
+    StandardMaterial fallback) wired to all supplied texture maps.
 
-OpenPBR wiring
-──────────────
-  rsTexture_Albedo       ──►  OpenPBR.base_color
-  rsTexture_Metallic     ──►  OpenPBR.base_metalness
-  rsTexture_Roughness    ──►  OpenPBR.specular_roughness
-  rsTexture_Specular     ──►  OpenPBR.specular_color
-  rsTexture_Normal       ──►  rsBumpMap(tangent) ──►  OpenPBR.geometry_normal
-  rsTexture_Bump         ──►  rsBumpMap(height)  ──►  OpenPBR.geometry_normal
-  rsTexture_Emissive     ──►  OpenPBR.emission_color
-  rsTexture_Opacity      ──►  OpenPBR.geometry_opacity
-  rsTexture_Translucency ──►  OpenPBR.transmission_weight
-  rsTexture_Displacement ──►  rsDisplacement  ──►  OpenPBR.geometry_displacement
-  rsTexture_AO           ──►  (created, not wired — no direct OpenPBR port)
+OpenPBR wiring                     StandardMaterial fallback
+─────────────────────────────────  ──────────────────────────────
+ albedo       → base_color          albedo       → diffuse_color
+ roughness    → specular_roughness  roughness    → refl_roughness
+ metallic     → base_metalness      metallic     → refl_metalness
+ normal       → rsBumpMap(t) → geometry_normal   → rsBumpMap(t) → bump_input
+ bump         → rsBumpMap(h) → geometry_normal   → rsBumpMap(h) → bump_input
+ displacement → rsDisplacement → geometry_displacement  (standalone for SM)
+ specular     → specular_color      specular     → refl_color
+ emissive     → emission_color      emissive     → emission_color
+ opacity      → geometry_opacity    opacity      → opacity_color
+ translucency → transmission_weight translucency → ms_amount
+ ao           → (node only)         ao           → (node only)
 """
 
 import re
+from pathlib import Path
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OpenPBR port map: sub_type → (port_name|None, needs_bump, is_raw)
+# Port name tables  sub_type → (mat_input_port | None, needs_bump, is_raw)
 # ─────────────────────────────────────────────────────────────────────────────
-_OPENPBR_CONFIG: dict[str, tuple[str | None, bool, bool]] = {
-    "albedo"      : ("base_color",             False, False),
-    "normal"      : ("geometry_normal",        True,  True ),  # via BumpMap tangent
-    "bump"        : ("geometry_normal",        True,  True ),  # via BumpMap height
-    "roughness"   : ("specular_roughness",     False, True ),
-    "metallic"    : ("base_metalness",         False, True ),
-    "specular"    : ("specular_color",         False, False),
-    "emissive"    : ("emission_color",         False, False),
-    "opacity"     : ("geometry_opacity",       False, True ),
-    "displacement": ("geometry_displacement",  False, True ),  # via rsDisplacement
-    "ao"          : (None,                     False, True ),  # no direct OpenPBR port
-    "translucency": ("transmission_weight",    False, True ),
-    "gloss"       : (None,                     False, True ),
+
+_OPENPBR_PORTS: dict[str, tuple[str | None, bool, bool]] = {
+    "albedo"      : ("base_color",            False, False),
+    "normal"      : ("geometry_normal",       True,  True ),
+    "bump"        : ("geometry_normal",       True,  True ),
+    "roughness"   : ("specular_roughness",    False, True ),
+    "metallic"    : ("base_metalness",        False, True ),
+    "specular"    : ("specular_color",        False, False),
+    "emissive"    : ("emission_color",        False, False),
+    "opacity"     : ("geometry_opacity",      False, True ),
+    "displacement": ("geometry_displacement", False, True ),
+    "ao"          : (None,                    False, True ),
+    "translucency": ("transmission_weight",   False, True ),
+    "gloss"       : (None,                    False, True ),
+}
+
+_SM_PORTS: dict[str, tuple[str | None, bool, bool]] = {
+    "albedo"      : ("diffuse_color",  False, False),
+    "normal"      : ("bump_input",     True,  True ),
+    "bump"        : ("bump_input",     True,  True ),
+    "roughness"   : ("refl_roughness", False, True ),
+    "metallic"    : ("refl_metalness", False, True ),
+    "specular"    : ("refl_color",     False, False),
+    "emissive"    : ("emission_color", False, False),
+    "opacity"     : ("opacity_color",  False, True ),
+    "displacement": (None,             False, True ),   # no direct SM port
+    "ao"          : (None,             False, True ),
+    "translucency": ("ms_amount",      False, True ),
+    "gloss"       : (None,             False, True ),
 }
 
 _PREFERRED_ORDER = [
@@ -58,43 +76,42 @@ _ROW_STEP =  1.1
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 1.  Add a single texture to the active RS Material Builder
+# 1.  Add a single texture node to the active RS Material Builder
 # ─────────────────────────────────────────────────────────────────────────────
 
 def add_texture_to_active_builder(abs_path: str, sub_type: str = "") -> str:
-    """Create a redshift::TextureSampler in the currently active VOP network.
+    """Create one redshift::TextureSampler in the active VOP network.
 
-    Raises RuntimeError if the active pane is not inside an RS Material Builder.
-    Returns the created node's Houdini path.
+    The node is named  rsTexture_<filename_stem>  (e.g. rsTexture_rock_albedo_4k).
+    Raises RuntimeError if no RS Material Builder is open in the Network Editor.
     """
     import hou
 
-    # Find the Network Editor that is currently in the foreground
     editor = hou.ui.paneTabOfType(hou.paneTabType.NetworkEditor)
     if editor is None:
         raise RuntimeError(
             "No Network Editor pane is open.\n"
-            "Open an RS Material Builder and navigate inside it first."
+            "Navigate inside an RS Material Builder first."
         )
-
     pwd = editor.pwd()
-    if pwd is None:
-        raise RuntimeError("Network Editor has no current network.")
-
-    # Accept any VOP-category network (redshift_vopnet, rs_usd_material_builder, …)
-    if pwd.childTypeCategory() != hou.vopNodeTypeCategory():
+    if pwd is None or pwd.childTypeCategory() != hou.vopNodeTypeCategory():
         raise RuntimeError(
             "Active network '%s' is not a VOP / material builder.\n"
-            "Navigate inside an RS Material Builder first." % pwd.path()
+            "Navigate inside an RS Material Builder first."
+            % (pwd.path() if pwd else "?")
         )
 
-    cfg      = _OPENPBR_CONFIG.get(sub_type, (None, False, True))
-    is_raw   = cfg[2]
-    tex_name = "rsTexture_" + (sub_type.capitalize() or "Texture")
-    tex      = pwd.createNode("redshift::TextureSampler", tex_name)
+    # Node name from filename stem  (rsTexture_rock_albedo_4k)
+    stem     = re.sub(r"[^A-Za-z0-9_]", "_", Path(abs_path).stem).strip("_")
+    tex_name = "rsTexture_" + (stem or "Texture")
+
+    tex = pwd.createNode("redshift::TextureSampler", tex_name)
     _set_parm(tex, "tex0", abs_path)
-    if is_raw:
-        _set_parm_int(tex, "tex0_colorSpace", 1)   # Raw / Linear
+
+    # Mark non-color data as RAW
+    cfg = _OPENPBR_PORTS.get(sub_type, (None, False, True))
+    if cfg[2]:
+        _set_parm_int(tex, "tex0_colorSpace", 1)
 
     tex.moveToGoodPosition()
     tex.setSelected(True, clear_all_selected=True)
@@ -105,7 +122,7 @@ def add_texture_to_active_builder(abs_path: str, sub_type: str = "") -> str:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2.  Build a full OpenPBR material network in /mat
+# 2.  Build a full material network in /mat
 # ─────────────────────────────────────────────────────────────────────────────
 
 def build_rs_material(
@@ -113,72 +130,77 @@ def build_rs_material(
     maps: dict[str, str],
     parent_path: str = "/mat",
 ) -> str:
-    """Build a Redshift VOP network with OpenPBR material for *mat_name*.
+    """Build a Redshift VOP network with OpenPBR (or SM fallback) material.
 
     Returns the Houdini path of the created redshift_vopnet.
     """
     import hou
 
-    # ── Resolve parent material network ───────────────────────────────────────
+    # ── Resolve parent ────────────────────────────────────────────────────────
     parent = hou.node(parent_path) or hou.node("/mat")
     if parent is None:
         obj    = hou.node("/obj") or hou.node("/")
         parent = obj.createNode("matnet", "backpack_materials")
         parent.moveToGoodPosition()
 
-    # ── Safe node name ────────────────────────────────────────────────────────
     safe_name = re.sub(r"[^A-Za-z0-9_]", "_", mat_name).strip("_") or "Material"
 
     existing = parent.node(safe_name)
     if existing:
         existing.destroy()
 
-    # ── Create redshift_vopnet ────────────────────────────────────────────────
+    # ── Create vopnet ─────────────────────────────────────────────────────────
     vopnet = parent.createNode("redshift_vopnet", safe_name)
     vopnet.setComment("Backpack: " + mat_name)
     vopnet.moveToGoodPosition()
 
-    # ── OpenPBR surface material ──────────────────────────────────────────────
-    # Try OpenPBR first; fall back to StandardMaterial for older RS builds
-    openpbr = _try_create_openpbr(vopnet)
-    _place(openpbr, _COL_MAT, 0)
+    # Remove any auto-generated default nodes (Houdini may add a StandardMaterial)
+    for child in list(vopnet.children()):
+        child.destroy()
 
-    # ── Texture nodes ─────────────────────────────────────────────────────────
-    row      = 0.0
-    disp_rs  = None      # rsDisplacement node (lazy)
+    # ── Create surface material ───────────────────────────────────────────────
+    mat_node, port_table = _create_surface_material(vopnet)
+    _place(mat_node, _COL_MAT, 0)
+
+    # ── Build texture nodes and connect ───────────────────────────────────────
+    row     = 0.0
+    disp_rs = None
 
     for sub_type, abs_path in _sort_maps(maps):
-        cfg = _OPENPBR_CONFIG.get(sub_type, (None, False, True))
+        cfg = port_table.get(sub_type, (None, False, True))
         port, needs_bump, is_raw = cfg
 
         tex_name = "rsTexture_" + sub_type.capitalize()
-        tex      = _make_node(vopnet, "redshift::TextureSampler", tex_name)
+        tex      = vopnet.createNode("redshift::TextureSampler", tex_name)
         _place(tex, _COL_TEX, row)
         _set_parm(tex, "tex0", abs_path)
         if is_raw:
             _set_parm_int(tex, "tex0_colorSpace", 1)
 
-        # ── Route ─────────────────────────────────────────────────────────────
         if sub_type in ("normal", "bump") and needs_bump:
-            bump_node = _get_or_create_bump(vopnet, sub_type, row)
-            _connect_named(bump_node, "input", tex, 0)
+            bump = _get_or_create_bump(vopnet, sub_type, row)
+            # tex → bump (input index 0)
+            bump.setInput(0, tex, 0)
+            # bump → material named port
             if port:
-                _connect_named(openpbr, port, bump_node, 0)
+                _wire(mat_node, port, bump)
 
-        elif sub_type == "displacement" and port:
+        elif sub_type == "displacement":
             if disp_rs is None:
-                disp_rs = _make_node(vopnet, "redshift::Displacement", "rsDisplacement")
+                disp_rs = vopnet.createNode("redshift::Displacement", "rsDisplacement")
                 _place(disp_rs, _COL_MID, row)
-            _connect_named(disp_rs, "texMap", tex, 0)
-            _connect_named(openpbr, port, disp_rs, 0)
+            # tex → displacement (input index 0)
+            disp_rs.setInput(0, tex, 0)
+            # displacement → material named port (OpenPBR only)
+            if port:
+                _wire(mat_node, port, disp_rs)
 
         else:
             if port:
-                _connect_named(openpbr, port, tex, 0)
+                _wire(mat_node, port, tex)
 
         row -= _ROW_STEP
 
-    # ── Layout & navigate ─────────────────────────────────────────────────────
     vopnet.layoutChildren()
     _navigate_to(vopnet)
     _notify("Material ready: %s  →  %s" % (mat_name, vopnet.path()))
@@ -189,14 +211,45 @@ def build_rs_material(
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _try_create_openpbr(vopnet):
-    """Try redshift::OpenPBRSurface; fall back to redshift::StandardMaterial."""
-    for node_type in ("redshift::OpenPBRSurface", "redshift::StandardMaterial"):
+def _create_surface_material(vopnet) -> tuple:
+    """Try OpenPBRSurface, fall back to StandardMaterial.
+    Returns (node, port_table_dict).
+    """
+    for node_type, table in (
+        ("redshift::OpenPBRSurface", _OPENPBR_PORTS),
+        ("redshift::StandardMaterial", _SM_PORTS),
+    ):
         try:
-            return vopnet.createNode(node_type, "RS_OpenPBR")
+            node = vopnet.createNode(node_type, "RS_Material")
+            return node, table
         except Exception:
             pass
-    raise RuntimeError("Cannot create OpenPBR or StandardMaterial node.")
+    raise RuntimeError("No Redshift surface material node type is available.")
+
+
+def _wire(dst, dst_port: str, src) -> None:
+    """Connect src output[0] → dst named input port.
+
+    Uses setNamedInput (correct VOP API) with integer output index.
+    Falls back to setInput(inputIndex(port), src, 0).
+    Logs a warning on failure instead of silently swallowing it.
+    """
+    # Primary: setNamedInput with output index 0
+    try:
+        dst.setNamedInput(dst_port, src, 0)
+        return
+    except Exception:
+        pass
+    # Fallback: look up port by name then use setInput
+    try:
+        idx = dst.inputIndex(dst_port)
+        if idx >= 0:
+            dst.setInput(idx, src, 0)
+            return
+    except Exception:
+        pass
+    print("[Backpack] WARN: could not connect %s → %s.%s"
+          % (src.name(), dst.name(), dst_port))
 
 
 def _sort_maps(maps: dict[str, str]) -> list[tuple[str, str]]:
@@ -217,13 +270,9 @@ def _get_or_create_bump(vopnet, sub_type: str, row: float):
     import hou
     bump = vopnet.createNode("redshift::BumpMap", "rsBumpMap")
     _place(bump, _COL_MID, row)
-    # inputType: 0=Height/Bump  1=Tangent-space Normal  2=Object-space Normal
+    # inputType: 0 = Height/Bump,  1 = Tangent-space Normal
     _set_parm_int(bump, "inputType", 1 if sub_type == "normal" else 0)
     return bump
-
-
-def _make_node(parent, node_type: str, name: str):
-    return parent.createNode(node_type, name)
 
 
 def _place(node, col: float, row: float) -> None:
@@ -248,16 +297,6 @@ def _set_parm_int(node, name: str, value: int) -> None:
         p = node.parm(name)
         if p is not None:
             p.set(value)
-    except Exception:
-        pass
-
-
-def _connect_named(dst, dst_port_name: str, src, src_port: int = 0) -> None:
-    """Connect src → dst via named input port. Silent on failure."""
-    try:
-        idx = dst.inputIndex(dst_port_name)
-        if idx >= 0:
-            dst.setInput(idx, src, src_port)
     except Exception:
         pass
 
