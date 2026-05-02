@@ -1,10 +1,6 @@
 {
     "label"  : "Backpack for Houdini",
     "version": "0.1.0",
-    "env": [
-        { "BACKPACK_HOU_ROOT": "$PACKAGE" },
-        { "PYTHONPATH"       : "$PACKAGE/python3.11libs" }
-    ],
-    "path"  : "$PACKAGE",
-    "enable": true
+    "path"   : "$PACKAGE",
+    "enable" : true
 }

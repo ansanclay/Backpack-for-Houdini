@@ -1,14 +1,26 @@
 """pythonrc.py — runs when Houdini's Python interpreter initialises.
 
-Adds python3.11libs/ to sys.path using the BACKPACK_HOU_ROOT env var
-set by package.json.  Does NOT use __file__ (not defined in this context).
+hou may not be available yet here, so we fall back to the HOUDINI_PATH
+environment variable (populated by "path": "$PACKAGE" in package.json).
 """
 
 import os
 import sys
 
-root = os.environ.get("BACKPACK_HOU_ROOT", "")
-if root:
-    libs = os.path.join(root, "python3.11libs")
-    if os.path.isdir(libs) and libs not in sys.path:
-        sys.path.insert(0, libs)
+
+def _ensure_backpack_on_path():
+    # HOUDINI_PATH on Windows uses ";" separator and ends with ";&"
+    raw = os.environ.get("HOUDINI_PATH", "")
+    for p in raw.replace(";&", "").split(";"):
+        p = p.strip()
+        if not p:
+            continue
+        for lib_dir in ("python3.11libs", "python3.10libs", "python_libs"):
+            candidate = os.path.join(p, lib_dir)
+            if os.path.isdir(os.path.join(candidate, "backpack_hou")):
+                if candidate not in sys.path:
+                    sys.path.insert(0, candidate)
+                return
+
+
+_ensure_backpack_on_path()
