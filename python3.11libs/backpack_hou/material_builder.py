@@ -12,9 +12,9 @@ Network topology
   rsTexture_Specular     ──►  RS_StandardMaterial.refl_color
   rsTexture_Emissive     ──►  RS_StandardMaterial.emission_color
   rsTexture_Opacity      ──►  RS_StandardMaterial.opacity_color
-  rsTexture_AO           ──►  (connected to RS_StandardMaterial.overall_color)
-  rsTexture_Displacement ──►  rsDisplacement.texMap  ──►  Material_Output[1]
-  RS_StandardMaterial    ──►  Material_Output[0]
+  rsTexture_AO           ──►  RS_StandardMaterial.overall_color
+  rsTexture_Displacement ──►  rsDisplacement.texMap ──►  Material_Output[disp]
+  RS_StandardMaterial    ──►  Material_Output[surface]
 """
 
 import re
@@ -22,155 +22,173 @@ import re
 # ─────────────────────────────────────────────────────────────────────────────
 # Mapping: sub_type → (rs_port_name | None, needs_bump_node, is_raw_linear)
 #
-#   rs_port_name   – named input on redshift::StandardMaterial, or None
-#   needs_bump     – True  → route through redshift::BumpMap first
-#   is_raw         – True  → set texture color space to RAW (non-color data)
+#   rs_port_name  – named input on redshift::StandardMaterial (or None)
+#   needs_bump    – True → route through redshift::BumpMap first
+#   is_raw        – True → set texture color space to RAW (non-color data)
 # ─────────────────────────────────────────────────────────────────────────────
 _MAP_CONFIG: dict[str, tuple[str | None, bool, bool]] = {
-    "albedo"      : ("diffuse_color",    False, False),
-    "normal"      : ("bump_input",       True,  True ),
-    "bump"        : ("bump_input",       True,  True ),
-    "roughness"   : ("refl_roughness",   False, True ),
-    "metallic"    : ("refl_metalness",   False, True ),
-    "specular"    : ("refl_color",       False, False),
-    "emissive"    : ("emission_color",   False, False),
-    "opacity"     : ("opacity_color",    False, True ),
-    "ao"          : ("overall_color",    False, True ),
-    "displacement": (None,               False, True ),   # handled separately
-    "gloss"       : (None,               False, True ),   # no direct port
-    "translucency": ("ms_amount",        False, True ),
+    "albedo"      : ("diffuse_color",  False, False),
+    "normal"      : ("bump_input",     True,  True ),
+    "bump"        : ("bump_input",     True,  True ),
+    "roughness"   : ("refl_roughness", False, True ),
+    "metallic"    : ("refl_metalness", False, True ),
+    "specular"    : ("refl_color",     False, False),
+    "emissive"    : ("emission_color", False, False),
+    "opacity"     : ("opacity_color",  False, True ),
+    "ao"          : ("overall_color",  False, True ),
+    "displacement": (None,             False, True ),  # handled separately
+    "gloss"       : (None,             False, True ),  # no direct RS port
+    "translucency": ("ms_amount",      False, True ),
 }
 
-# Column x-positions for visual layout
-_COL_TEX   = -3.5
-_COL_MID   = -1.5   # BumpMap, Displacement
-_COL_MAT   =  0.5
-_COL_OUT   =  2.5
+# ── Build order — ensures predictable vertical layout ─────────────────────────
+_PREFERRED_ORDER = [
+    "albedo", "normal", "bump", "roughness", "metallic",
+    "specular", "ao", "emissive", "opacity", "translucency",
+    "displacement", "gloss",
+]
 
-_ROW_STEP  = 1.0    # vertical spacing between nodes
+# Column x-positions for the network editor layout
+_COL_TEX  = -4.0
+_COL_MID  = -2.0   # BumpMap, rsDisplacement
+_COL_MAT  =  0.0
+_COL_OUT  =  2.0
+_ROW_STEP =  1.1   # vertical spacing
 
 
 def build_rs_material(
     mat_name: str,
     maps: dict[str, str],
     parent_path: str = "/mat",
-) -> None:
+) -> str:
     """Build a Redshift VOP network for *mat_name* inside *parent_path*.
 
     Parameters
     ----------
     mat_name    Human-readable material name (e.g. "Rock_Mossy_01").
-    maps        {sub_type: absolute_path_string}  e.g. {"albedo": "C:/..."}
-    parent_path Houdini path to the Material Network node (default "/mat").
+    maps        {sub_type: absolute_path_string}
+    parent_path Houdini path to a Material Network node (default "/mat").
+
+    Returns
+    -------
+    str  The Houdini node path of the created redshift_vopnet.
     """
     import hou
 
-    # ── Find / create parent matnet ──────────────────────────────────────────
+    # ── Resolve / create parent matnet ───────────────────────────────────────
     parent = hou.node(parent_path)
     if parent is None:
-        obj = hou.node("/obj")
+        # Try /mat (exists in most scenes), otherwise create one under /obj
+        parent = hou.node("/mat")
+    if parent is None:
+        obj    = hou.node("/obj") or hou.node("/")
         parent = obj.createNode("matnet", "backpack_materials")
         parent.moveToGoodPosition()
 
     # ── Safe Houdini node name ────────────────────────────────────────────────
     safe_name = re.sub(r"[^A-Za-z0-9_]", "_", mat_name).strip("_") or "Material"
 
-    # Destroy any existing node with the same name (re-import)
+    # Re-import: destroy existing node with same name
     existing = parent.node(safe_name)
     if existing:
         existing.destroy()
 
-    # ── Create redshift_vopnet ────────────────────────────────────────────────
+    # ── Create the redshift_vopnet ────────────────────────────────────────────
     vopnet = parent.createNode("redshift_vopnet", safe_name)
     vopnet.setComment("Backpack: " + mat_name)
     vopnet.moveToGoodPosition()
 
-    # ── Create RS Standard Material ───────────────────────────────────────────
+    # ── RS Standard Material ──────────────────────────────────────────────────
     std_mat = _make_node(vopnet, "redshift::StandardMaterial", "RS_StandardMaterial")
     _place(std_mat, _COL_MAT, 0)
 
-    # ── Create collect / output node ─────────────────────────────────────────
+    # ── Output / collect node ─────────────────────────────────────────────────
     collect = _make_node(vopnet, "collect", "Material_Output")
     _place(collect, _COL_OUT, 0)
-    _connect(collect, 0, std_mat, 0)
+    # Surface → collect port 0
+    _connect_named(collect, "surface", std_mat, 0)
 
-    # ── Build texture nodes ───────────────────────────────────────────────────
-    row        = 0
-    disp_node  = None       # rsDisplacement (created lazily)
+    # ── Texture nodes — sorted by preferred order then alphabetical ───────────
+    ordered_maps = _sort_maps(maps)
+    row       = 0.0
+    disp_node = None   # rsDisplacement (created lazily)
 
-    for sub_type, abs_path in maps.items():
-        cfg = _MAP_CONFIG.get(sub_type)
-        if cfg is None:
-            # Unknown sub_type — create a bare texture node, no wiring
-            cfg = (None, False, True)
-
+    for sub_type, abs_path in ordered_maps:
+        cfg = _MAP_CONFIG.get(sub_type, (None, False, True))
         rs_port, needs_bump, is_raw = cfg
 
-        # ── rsTexture_<SubType> ───────────────────────────────────────────────
+        # rsTexture_<SubType>
         tex_label = "rsTexture_" + sub_type.capitalize()
-        tex = _make_node(vopnet, "redshift::TextureSampler", tex_label)
+        tex       = _make_node(vopnet, "redshift::TextureSampler", tex_label)
         _place(tex, _COL_TEX, row)
-
-        # Set texture path
         _set_parm(tex, "tex0", abs_path)
-
-        # Mark non-color data as RAW so Redshift doesn't apply gamma
         if is_raw:
-            _set_parm_int(tex, "tex0_colorSpace", 1)   # 1 = Raw / Linear
+            # tex0_colorSpace: 1 = Raw/Linear  (avoids gamma double-apply)
+            _set_parm_int(tex, "tex0_colorSpace", 1)
 
-        # ── Intermediate nodes ────────────────────────────────────────────────
+        # ── Route through intermediate node or wire directly ─────────────────
         if sub_type in ("normal", "bump") and needs_bump:
-            bump = _make_node(vopnet, "redshift::BumpMap", "rsBumpMap")
-            _place(bump, _COL_MID, row)
-            # inputType: 0=height/bump, 1=tangent-space normal, 2=object-space
-            _set_parm_int(bump, "inputType", 1 if sub_type == "normal" else 0)
-            _connect(bump, bump.inputIndex("input"), tex, 0)
-            # Wire bump → StandardMaterial
+            bump = _get_or_create_bump(vopnet, sub_type, row)
+            _connect_index(bump, bump.inputIndex("input"), tex, 0)
             if rs_port:
-                idx = _port_index(std_mat, rs_port)
-                if idx >= 0:
-                    _connect(std_mat, idx, bump, 0)
+                _connect_named(std_mat, rs_port, bump, 0)
 
         elif sub_type == "displacement":
             if disp_node is None:
                 disp_node = _make_node(vopnet, "redshift::Displacement", "rsDisplacement")
                 _place(disp_node, _COL_MID, row)
-                # Connect rsDisplacement → collect displacement port (port 1)
-                _connect(collect, 1, disp_node, 0)
-            _connect(disp_node, disp_node.inputIndex("texMap"), tex, 0)
+                # Displacement → collect "displacement" port
+                _connect_named(collect, "displacement", disp_node, 0)
+            _connect_named(disp_node, "texMap", tex, 0)
 
         else:
-            # Direct wire → StandardMaterial
             if rs_port:
-                idx = _port_index(std_mat, rs_port)
-                if idx >= 0:
-                    _connect(std_mat, idx, tex, 0)
+                _connect_named(std_mat, rs_port, tex, 0)
 
         row -= _ROW_STEP
 
-    # ── Final layout ─────────────────────────────────────────────────────────
+    # ── Auto-layout then navigate ─────────────────────────────────────────────
     vopnet.layoutChildren()
+    _navigate_to(vopnet)
 
-    # Select the vopnet so the user sees it
-    try:
-        vopnet.setSelected(True, clear_all_selected=True)
-    except Exception:
-        pass
+    _notify("Material ready: %s  →  %s" % (mat_name, vopnet.path()))
+    return vopnet.path()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _make_node(parent, node_type: str, name: str):
-    """Create a VOP node; return it."""
+def _sort_maps(maps: dict[str, str]) -> list[tuple[str, str]]:
+    """Return map entries in preferred PBR order."""
+    ordered, extras = [], []
+    for key in _PREFERRED_ORDER:
+        if key in maps:
+            ordered.append((key, maps[key]))
+    for key, val in maps.items():
+        if key not in _PREFERRED_ORDER:
+            extras.append((key, val))
+    return ordered + sorted(extras)
+
+
+def _get_or_create_bump(vopnet, sub_type: str, row: float):
+    """Return existing rsBumpMap or create one."""
+    existing = vopnet.node("rsBumpMap")
+    if existing:
+        return existing
     import hou
-    n = parent.createNode(node_type, name)
-    return n
+    bump = vopnet.createNode("redshift::BumpMap", "rsBumpMap")
+    _place(bump, _COL_MID, row)
+    # inputType: 0=Height/Bump, 1=Tangent-space Normal, 2=Object-space Normal
+    _set_parm_int(bump, "inputType", 1 if sub_type == "normal" else 0)
+    return bump
+
+
+def _make_node(parent, node_type: str, name: str):
+    return parent.createNode(node_type, name)
 
 
 def _place(node, col: float, row: float) -> None:
-    """Set node position in the network editor."""
     import hou
     try:
         node.setPosition(hou.Vector2(col, row))
@@ -178,38 +196,68 @@ def _place(node, col: float, row: float) -> None:
         pass
 
 
-def _set_parm(node, parm_name: str, value) -> None:
-    """Set a string parameter, silently skipping if it doesn't exist."""
+def _set_parm(node, name: str, value) -> None:
     try:
-        p = node.parm(parm_name)
+        p = node.parm(name)
         if p is not None:
             p.set(value)
     except Exception:
         pass
 
 
-def _set_parm_int(node, parm_name: str, value: int) -> None:
-    """Set an integer parameter, silently skipping if it doesn't exist."""
+def _set_parm_int(node, name: str, value: int) -> None:
     try:
-        p = node.parm(parm_name)
+        p = node.parm(name)
         if p is not None:
             p.set(value)
     except Exception:
         pass
 
 
-def _port_index(node, port_name: str) -> int:
-    """Return the numeric index of a named input port, or -1 if not found."""
+def _connect_named(dst, dst_port_name: str, src, src_port: int = 0) -> None:
+    """Connect src → dst by named port on dst. Silently skips on failure."""
     try:
-        return node.inputIndex(port_name)
-    except Exception:
-        return -1
-
-
-def _connect(dst, dst_port: int, src, src_port: int = 0) -> None:
-    """Wire src→dst, ignoring errors (e.g. port not found)."""
-    try:
-        if dst_port >= 0:
-            dst.setInput(dst_port, src, src_port)
+        idx = dst.inputIndex(dst_port_name)
+        if idx >= 0:
+            dst.setInput(idx, src, src_port)
     except Exception:
         pass
+
+
+def _connect_index(dst, dst_idx: int, src, src_port: int = 0) -> None:
+    """Connect src → dst by numeric port index. Silently skips on failure."""
+    try:
+        if dst_idx >= 0:
+            dst.setInput(dst_idx, src, src_port)
+    except Exception:
+        pass
+
+
+def _navigate_to(node) -> None:
+    """Select the node and try to jump the network editor to it."""
+    try:
+        node.setSelected(True, clear_all_selected=True)
+        node.setCurrent(True)
+    except Exception:
+        pass
+    try:
+        import hou
+        editor = hou.ui.paneTabOfType(hou.paneTabType.NetworkEditor)
+        if editor:
+            editor.setCurrentNode(node)
+            editor.frameSelection()
+    except Exception:
+        pass
+
+
+def _notify(msg: str) -> None:
+    """Show a non-modal status bar message in Houdini."""
+    try:
+        import hou
+        hou.ui.setStatusMessage(
+            "[Backpack] " + msg,
+            severity=hou.severityType.Message,
+        )
+    except Exception:
+        pass
+    print("[Backpack] " + msg)

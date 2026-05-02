@@ -1,10 +1,11 @@
 """TCP server — listens for material payloads from Moseng Backpack.
 
 Runs in a daemon background thread so it never blocks Houdini's main loop.
-When a valid "import_material" packet arrives, it defers the scene-graph
-call to the main thread via hdefereval.executeDeferred().
+Sends an immediate ACK frame back to the caller, then defers the
+scene-graph work to the main thread via hdefereval.executeDeferred().
 """
 
+import json
 import socket
 import threading
 import traceback
@@ -26,7 +27,7 @@ def get_server() -> "BackpackServer":
 # ── Server class ──────────────────────────────────────────────────────────────
 
 class BackpackServer:
-    """Thread-safe TCP server.  One instance per Houdini session."""
+    """Thread-safe TCP server — one instance per Houdini session."""
 
     def __init__(self, host: str = HOST, port: int = PORT):
         self._host    = host
@@ -46,7 +47,7 @@ class BackpackServer:
             self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self._sock.bind((self._host, self._port))
             self._sock.listen(5)
-            self._sock.settimeout(1.0)   # allow periodic stop-check
+            self._sock.settimeout(1.0)   # allows periodic stop-check
         except OSError as exc:
             _log("Cannot start server: %s" % exc)
             return
@@ -97,13 +98,21 @@ class BackpackServer:
             msg = recv_message(conn)
             if msg is None:
                 return
+
             action = msg.get("action", "")
+
             if action == "import_material":
-                self._dispatch_import(msg)
+                self._dispatch_import(msg, conn)
+                return   # conn closed inside _dispatch_import after ACK
+
             elif action == "ping":
                 _log("Ping from %s" % str(addr))
+                _send_response(conn, {"status": "pong"})
+
             else:
                 _log("Unknown action: %r" % action)
+                _send_response(conn, {"status": "error", "message": "unknown action"})
+
         except Exception:
             traceback.print_exc()
         finally:
@@ -112,20 +121,33 @@ class BackpackServer:
             except OSError:
                 pass
 
-    def _dispatch_import(self, msg: dict) -> None:
-        """Defer the heavy Houdini scene work to the main thread."""
-        name    = msg.get("name", "Unnamed_Material")
-        maps    = msg.get("maps", {})
-        preview = msg.get("preview", "")
+    def _dispatch_import(self, msg: dict, conn: socket.socket) -> None:
+        """ACK immediately, then defer the heavy scene work to the main thread."""
+        import re
+        name      = msg.get("name", "Unnamed_Material")
+        maps      = msg.get("maps", {})
+        preview   = msg.get("preview", "")
+        safe_name = re.sub(r"[^A-Za-z0-9_]", "_", name).strip("_") or "Material"
+
+        # Send ACK before closing the socket — Moseng Backpack is waiting
+        _send_response(conn, {
+            "status" : "received",
+            "node"   : safe_name,
+            "message": "Building Redshift network for \"%s\"" % name,
+        })
+        try:
+            conn.close()
+        except OSError:
+            pass
 
         _log("Received material: %r  maps: %s" % (name, list(maps.keys())))
 
-        # hdefereval schedules the callable on Houdini's main event loop thread
+        # Defer scene modification to Houdini's main thread
         try:
             import hdefereval
             hdefereval.executeDeferred(_build_deferred, name, maps, preview)
         except ImportError:
-            # Fallback for unit-test / non-Houdini context
+            # Fallback for non-Houdini / unit-test contexts
             _build_deferred(name, maps, preview)
 
 
@@ -134,14 +156,24 @@ class BackpackServer:
 def _build_deferred(name: str, maps: dict, preview: str) -> None:
     from backpack_hou.material_builder import build_rs_material
     try:
-        build_rs_material(name, maps)
-        _log("Material built: %r" % name)
+        node_path = build_rs_material(name, maps)
+        _log("Material built: %r  →  %s" % (name, node_path))
     except Exception:
         traceback.print_exc()
-        _log("ERROR: failed to build material %r — see console." % name)
+        _log("ERROR building material %r — see Houdini console." % name)
 
 
-# ── Logging ───────────────────────────────────────────────────────────────────
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _send_response(conn: socket.socket, payload: dict) -> None:
+    """Write one length-prefixed JSON frame to the open connection."""
+    try:
+        body  = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        frame = len(body).to_bytes(4, "big") + body
+        conn.sendall(frame)
+    except OSError:
+        pass
+
 
 def _log(msg: str) -> None:
     print("[Backpack] " + msg)
