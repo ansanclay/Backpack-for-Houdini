@@ -1,0 +1,20 @@
+{
+    "label"  : "Backpack for Houdini",
+    "version": "0.1.0",
+    "env": [
+        {
+            "PYTHONPATH": {
+                "method": "prepend",
+                "value" : "$PACKAGE/python3.11libs"
+            }
+        },
+        {
+            "HOUDINI_TOOLBAR_PATH": {
+                "method": "prepend",
+                "value" : "$PACKAGE/toolbar"
+            }
+        }
+    ],
+    "path"  : "$PACKAGE",
+    "enable": true
+}

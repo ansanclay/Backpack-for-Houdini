@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+
+  <!-- ── Start Server ─────────────────────────────────────────────────────── -->
+  <tool name="backpack_start" label="Start Backpack" icon="PLASMA_App">
+    <helpText><![CDATA[Start the Backpack for Houdini TCP server.
+
+Once running, Moseng Backpack can send materials directly to this Houdini
+session. The server listens on localhost:29700.
+]]></helpText>
+    <script scriptType="python"><![CDATA[
+import backpack_hou
+backpack_hou.start()
+]]></script>
+  </tool>
+
+  <!-- ── Stop Server ──────────────────────────────────────────────────────── -->
+  <tool name="backpack_stop" label="Stop Backpack" icon="PLASMA_App">
+    <helpText><![CDATA[Stop the Backpack for Houdini TCP server.]]></helpText>
+    <script scriptType="python"><![CDATA[
+import backpack_hou
+backpack_hou.stop()
+]]></script>
+  </tool>
+
+  <!-- ── Status ───────────────────────────────────────────────────────────── -->
+  <tool name="backpack_status" label="Backpack Status" icon="PLASMA_App">
+    <helpText><![CDATA[Show current server status in the Houdini console.]]></helpText>
+    <script scriptType="python"><![CDATA[
+import backpack_hou
+status = backpack_hou.status()
+import hou
+hou.ui.displayMessage(
+    "Backpack for Houdini\n\nServer: %s\nPort: 29700" % status.upper(),
+    title="Backpack Status",
+)
+]]></script>
+  </tool>
+
+  <!-- ── Build from Clipboard ─────────────────────────────────────────────── -->
+  <tool name="backpack_from_clipboard" label="Build from Clipboard" icon="PLASMA_App">
+    <helpText><![CDATA[Paste a JSON payload from the clipboard and build the RS material.
+
+Useful for testing without a running Moseng Backpack session. Copy a
+valid import_material JSON string to your clipboard, then run this tool.
+]]></helpText>
+    <script scriptType="python"><![CDATA[
+import json, hou
+from backpack_hou.material_builder import build_rs_material
+
+try:
+    raw = hou.ui.getInput("Paste Backpack JSON payload:", title="Build from Clipboard")
+    if raw:
+        payload = json.loads(raw)
+        build_rs_material(payload["name"], payload["maps"])
+except Exception as exc:
+    hou.ui.displayMessage("Error: %s" % exc, severity=hou.severityType.Error)
+]]></script>
+  </tool>
+
+  <!-- ── Shelf ────────────────────────────────────────────────────────────── -->
+  <shelf name="backpack_shelf" label="Backpack">
+    <memberTool name="backpack_start"/>
+    <memberTool name="backpack_stop"/>
+    <memberTool name="backpack_status"/>
+    <memberTool name="backpack_from_clipboard"/>
+  </shelf>
+
+</shelfDocument>
