@@ -42,7 +42,7 @@ _OPENPBR_PORTS: dict[str, tuple[str | None, bool]] = {
     "specular"    : ("specular_color",        False),
     "emissive"    : ("emission_color",        False),
     "opacity"     : ("geometry_opacity",      True ),
-    "displacement": ("geometry_displacement", True ),   # via rsDisplacement
+    "displacement": (None,                    True ),   # rsDisplacement → output node
     "ao"          : (None,                    True ),   # composited with albedo
     "translucency": ("transmission_weight",   True ),
     "gloss"       : (None,                    True ),
@@ -217,36 +217,37 @@ def build_rs_material(
                     _wire(mat_node, port, tex)
             continue
 
-        # ── Normal → rsBumpMap (tangent-space) ───────────────────────────
+        # ── Normal → rsBumpMap (tangent-space, takes priority over bump) ───
         if sub_type == "normal":
             bump = vopnet.createNode("redshift::BumpMap", "rsBumpMap")
             _place(bump, _COL_MID, r)
             _set_parm_int(bump, "inputType", 1)   # 1 = Tangent-Space Normal
             bump.setInput(0, tex, 0)
-            if port:
-                _wire(mat_node, port, bump)
+            _wire(mat_node, "geometry_normal", bump)
             continue
 
-        # ── Bump (height map) → rsBumpMap ────────────────────────────────
+        # ── Bump (height map) — only used when NO normal map present ─────
         if sub_type == "bump":
+            if "normal" in tex_nodes:
+                continue   # normal map takes priority; skip bump entirely
             existing_bump = vopnet.node("rsBumpMap")
             if existing_bump is None:
                 existing_bump = vopnet.createNode("redshift::BumpMap", "rsBumpMap")
                 _place(existing_bump, _COL_MID, r)
                 _set_parm_int(existing_bump, "inputType", 0)   # 0 = Height/Bump
             existing_bump.setInput(0, tex, 0)
-            if port:
-                _wire(mat_node, port, existing_bump)
+            _wire(mat_node, "geometry_normal", existing_bump)
             continue
 
-        # ── Displacement → rsDisplacement node ───────────────────────────
+        # ── Displacement → rsDisplacement → output node Displacement ─────
         if sub_type == "displacement":
             if disp_rs is None:
                 disp_rs = vopnet.createNode("redshift::Displacement", "rsDisplacement")
                 _place(disp_rs, _COL_MID, r)
             disp_rs.setInput(0, tex, 0)
-            if port:
-                _wire(mat_node, port, disp_rs)
+            # Wire to output node's Displacement port (not OpenPBR)
+            if out_node:
+                _wire(out_node, "Displacement", disp_rs)
             continue
 
         # ── Everything else: direct wire ─────────────────────────────────
