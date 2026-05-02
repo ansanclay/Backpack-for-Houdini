@@ -179,7 +179,19 @@ class BackpackServer:
 
 # ── Deferred callbacks (run on main thread) ───────────────────────────────────
 
+def _reload_material_builder():
+    """Always reload material_builder so pulled code takes effect immediately."""
+    import importlib
+    import sys
+    mod_name = "backpack_hou.material_builder"
+    if mod_name in sys.modules:
+        importlib.reload(sys.modules[mod_name])
+    else:
+        import backpack_hou.material_builder  # noqa: F401
+
+
 def _build_deferred(name: str, maps: dict, preview: str) -> None:
+    _reload_material_builder()
     from backpack_hou.material_builder import build_rs_material
     try:
         node_path = build_rs_material(name, maps)
@@ -190,6 +202,7 @@ def _build_deferred(name: str, maps: dict, preview: str) -> None:
 
 
 def _image_deferred(path: str, sub_type: str, name: str) -> None:
+    _reload_material_builder()
     from backpack_hou.material_builder import add_texture_to_active_builder
     try:
         node_path = add_texture_to_active_builder(path, sub_type)

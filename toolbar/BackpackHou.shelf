@@ -5,6 +5,7 @@
   <toolshelf name="backpack_shelf" label="Backpack">
     <memberTool name="backpack_start"/>
     <memberTool name="backpack_stop"/>
+    <memberTool name="backpack_reload"/>
     <memberTool name="backpack_status"/>
     <memberTool name="backpack_from_clipboard"/>
     <memberTool name="backpack_rs_diag"/>
@@ -62,6 +63,29 @@ try:
         build_rs_material(payload["name"], payload["maps"])
 except Exception as exc:
     hou.ui.displayMessage("Error: %s" % exc, severity=hou.severityType.Error)
+]]></script>
+  </tool>
+
+  <!-- ── Reload (after git pull) ─────────────────────────────────────────── -->
+  <tool name="backpack_reload" label="Reload Backpack" icon="MISC_python">
+    <helpText><![CDATA[Reload all backpack_hou modules from disk.
+Run this after git pull — no Houdini restart needed.
+]]></helpText>
+    <script scriptType="python"><![CDATA[
+import importlib, sys
+
+reloaded = []
+for key in sorted(sys.modules.keys()):
+    if key.startswith("backpack_hou"):
+        try:
+            importlib.reload(sys.modules[key])
+            reloaded.append(key)
+        except Exception as e:
+            print("[Backpack] reload error %s: %s" % (key, e))
+
+import hou
+hou.ui.setStatusMessage("[Backpack] Reloaded: " + ", ".join(reloaded))
+print("[Backpack] Reloaded modules:", reloaded)
 ]]></script>
   </tool>
 
