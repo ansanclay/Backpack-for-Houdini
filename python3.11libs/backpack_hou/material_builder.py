@@ -8,74 +8,72 @@ add_texture_to_active_builder(abs_path, sub_type)
     Node is named  rsTexture_<filename_stem>  (not the sub_type label).
 
 build_rs_material(mat_name, maps, parent_path="/mat")
-    Creates a full redshift_vopnet with redshift::OpenPBRSurface wired
-    to all supplied texture maps.  Raises RuntimeError if OpenPBR is not
-    available (no StandardMaterial fallback).
+    Creates a full redshift_vopnet with RS OpenPBR Material wired to all
+    supplied texture maps.
 
-OpenPBR wiring (direct — no intermediate nodes)
-────────────────────────────────────────────────
- albedo       → base_color
- roughness    → specular_roughness
- metallic     → base_metalness
- normal       → geometry_normal          (direct, no BumpMap)
- bump         → geometry_normal          (direct, no BumpMap)
- displacement → rsDisplacement → geometry_displacement
- specular     → specular_color
- emissive     → emission_color
- opacity      → geometry_opacity
- translucency → transmission_weight
- ao           → (node created, no connection)
+Network layout (matches RS Material Builder reference)
+───────────────────────────────────────────────────────
+ rsTexture_Albedo ─┐
+                   ├─ RSColorComposite (Multiply) ──→ base_color
+ rsTexture_Ao ─────┘
+ rsTexture_Roughness ──────────────────────────────→ specular_roughness
+ rsTexture_Metallic  ──────────────────────────────→ base_metalness
+ rsTexture_Normal ──→ rsBumpMap (tangent) ─────────→ geometry_normal
+ rsTexture_Displacement ──→ rsDisplacement ────────→ geometry_displacement
+ rsTexture_Specular ────────────────────────────────→ specular_color
+ rsTexture_Emissive ────────────────────────────────→ emission_color
+ rsTexture_Opacity ─────────────────────────────────→ geometry_opacity
+ OpenPBR.outColor ──────────────────────────────────→ redshift_material.Surface
 """
 
 import re
 from pathlib import Path
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Port name table  sub_type → (mat_input_port | None, _unused, is_raw)
-# All textures connect directly to the OpenPBR port — no intermediate nodes
-# except rsDisplacement (displacement) which uses a dedicated helper node.
+# Port name table  sub_type → (mat_input_port | None, is_raw)
 # ─────────────────────────────────────────────────────────────────────────────
 
-_OPENPBR_PORTS: dict[str, tuple[str | None, bool, bool]] = {
-    "albedo"      : ("base_color",            False, False),
-    "normal"      : ("geometry_normal",       False, True ),   # direct — no BumpMap
-    "bump"        : ("geometry_normal",       False, True ),   # direct — no BumpMap
-    "roughness"   : ("specular_roughness",    False, True ),
-    "metallic"    : ("base_metalness",        False, True ),
-    "specular"    : ("specular_color",        False, False),
-    "emissive"    : ("emission_color",        False, False),
-    "opacity"     : ("geometry_opacity",      False, True ),
-    "displacement": ("geometry_displacement", False, True ),
-    "ao"          : (None,                    False, True ),
-    "translucency": ("transmission_weight",   False, True ),
-    "gloss"       : (None,                    False, True ),
+_OPENPBR_PORTS: dict[str, tuple[str | None, bool]] = {
+    "albedo"      : ("base_color",            False),
+    "normal"      : ("geometry_normal",       True ),   # via rsBumpMap
+    "bump"        : ("geometry_normal",       True ),   # via rsBumpMap
+    "roughness"   : ("specular_roughness",    True ),
+    "metallic"    : ("base_metalness",        True ),
+    "specular"    : ("specular_color",        False),
+    "emissive"    : ("emission_color",        False),
+    "opacity"     : ("geometry_opacity",      True ),
+    "displacement": ("geometry_displacement", True ),   # via rsDisplacement
+    "ao"          : (None,                    True ),   # composited with albedo
+    "translucency": ("transmission_weight",   True ),
+    "gloss"       : (None,                    True ),
 }
 
-_SM_PORTS: dict[str, tuple[str | None, bool, bool]] = {
-    "albedo"      : ("diffuse_color",  False, False),
-    "normal"      : ("bump_input",     False, True ),
-    "bump"        : ("bump_input",     False, True ),
-    "roughness"   : ("refl_roughness", False, True ),
-    "metallic"    : ("refl_metalness", False, True ),
-    "specular"    : ("refl_color",     False, False),
-    "emissive"    : ("emission_color", False, False),
-    "opacity"     : ("opacity_color",  False, True ),
-    "displacement": (None,             False, True ),
-    "ao"          : (None,             False, True ),
-    "translucency": ("ms_amount",      False, True ),
-    "gloss"       : (None,             False, True ),
+_SM_PORTS: dict[str, tuple[str | None, bool]] = {
+    "albedo"      : ("diffuse_color",  False),
+    "normal"      : ("bump_input",     True ),
+    "bump"        : ("bump_input",     True ),
+    "roughness"   : ("refl_roughness", True ),
+    "metallic"    : ("refl_metalness", True ),
+    "specular"    : ("refl_color",     False),
+    "emissive"    : ("emission_color", False),
+    "opacity"     : ("opacity_color",  True ),
+    "displacement": (None,             True ),
+    "ao"          : (None,             True ),
+    "translucency": ("ms_amount",      True ),
+    "gloss"       : (None,             True ),
 }
 
 _PREFERRED_ORDER = [
-    "albedo", "normal", "bump", "roughness", "metallic",
-    "specular", "ao", "emissive", "opacity", "translucency",
+    "albedo", "ao", "normal", "bump", "roughness", "metallic",
+    "specular", "emissive", "opacity", "translucency",
     "displacement", "gloss",
 ]
 
-_COL_TEX  = -4.0
-_COL_MID  = -2.0
-_COL_MAT  =  0.0
-_ROW_STEP =  1.1
+_COL_TEX    = -4.0
+_COL_MID    = -2.0
+_COL_MAT    =  0.0
+_COL_OUT    =  2.0
+_ROW_STEP   =  1.1
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -104,16 +102,15 @@ def add_texture_to_active_builder(abs_path: str, sub_type: str = "") -> str:
             % (pwd.path() if pwd else "?")
         )
 
-    # Node name from filename stem  (rsTexture_rock_albedo_4k)
     stem     = re.sub(r"[^A-Za-z0-9_]", "_", Path(abs_path).stem).strip("_")
     tex_name = "rsTexture_" + (stem or "Texture")
 
     tex = pwd.createNode("redshift::TextureSampler", tex_name)
     _set_parm(tex, "tex0", abs_path)
 
-    # Mark non-color data as RAW
-    cfg = _OPENPBR_PORTS.get(sub_type, (None, False, True))
-    if cfg[2]:
+    cfg = _OPENPBR_PORTS.get(sub_type)
+    is_raw = cfg[1] if cfg else True
+    if is_raw:
         _set_parm_int(tex, "tex0_colorSpace", 1)
 
     tex.moveToGoodPosition()
@@ -133,10 +130,9 @@ def build_rs_material(
     maps: dict[str, str],
     parent_path: str = "/mat",
 ) -> str:
-    """Build a Redshift VOP network with RS OpenPBR Material.
+    """Build a Redshift VOP network matching the RS Material Builder layout.
 
     Returns the Houdini path of the created redshift_vopnet.
-    Raises RuntimeError if no OpenPBR node type is available.
     """
     import hou
 
@@ -158,44 +154,104 @@ def build_rs_material(
     vopnet.setComment("Backpack: " + mat_name)
     vopnet.moveToGoodPosition()
 
-    # Remove any auto-generated default nodes (Houdini may add a StandardMaterial)
+    # Destroy auto-generated children but preserve any output/collect node
+    out_node = None
     for child in list(vopnet.children()):
-        child.destroy()
+        type_name = child.type().name().lower()
+        if "redshift_material" in type_name and "surface" not in type_name:
+            out_node = child   # keep the output node
+        else:
+            child.destroy()
 
-    # ── Create surface material ───────────────────────────────────────────────
+    # ── Create / locate the redshift_material output node ────────────────────
+    if out_node is None:
+        out_node = _create_output_node(vopnet)
+    if out_node:
+        _place(out_node, _COL_OUT, 0)
+
+    # ── Create OpenPBR surface material ──────────────────────────────────────
     mat_node, port_table = _create_surface_material(vopnet)
     _place(mat_node, _COL_MAT, 0)
 
-    # ── Build texture nodes and connect ───────────────────────────────────────
-    row     = 0.0
-    disp_rs = None
+    # Connect OpenPBR → output node Surface
+    if out_node:
+        _wire(out_node, "Surface", mat_node)
 
+    # ── Pass 1: create all texture nodes ─────────────────────────────────────
+    tex_nodes: dict[str, object] = {}   # sub_type → hou.Node
+    tex_rows:  dict[str, float] = {}
+    row = 0.0
     for sub_type, abs_path in _sort_maps(maps):
-        cfg = port_table.get(sub_type, (None, False, True))
-        port, needs_bump, is_raw = cfg
-
+        cfg     = port_table.get(sub_type)
+        is_raw  = cfg[1] if cfg else True
         tex_name = "rsTexture_" + sub_type.capitalize()
         tex      = vopnet.createNode("redshift::TextureSampler", tex_name)
         _place(tex, _COL_TEX, row)
         _set_parm(tex, "tex0", abs_path)
         if is_raw:
             _set_parm_int(tex, "tex0_colorSpace", 1)
+        tex_nodes[sub_type] = tex
+        tex_rows[sub_type]  = row
+        row -= _ROW_STEP
 
+    # ── Pass 2: wire textures → material ─────────────────────────────────────
+    disp_rs = None
+
+    for sub_type, tex in tex_nodes.items():
+        cfg  = port_table.get(sub_type)
+        port = cfg[0] if cfg else None
+        r    = tex_rows[sub_type]
+
+        # ── AO is composited with albedo; skip standalone ─────────────────
+        if sub_type == "ao":
+            continue
+
+        # ── Albedo: composite with AO if present ─────────────────────────
+        if sub_type == "albedo":
+            if "ao" in tex_nodes:
+                comp = _create_ao_composite(vopnet, tex, tex_nodes["ao"], r)
+                if port:
+                    _wire(mat_node, port, comp)
+            else:
+                if port:
+                    _wire(mat_node, port, tex)
+            continue
+
+        # ── Normal → rsBumpMap (tangent-space) ───────────────────────────
+        if sub_type == "normal":
+            bump = vopnet.createNode("redshift::BumpMap", "rsBumpMap")
+            _place(bump, _COL_MID, r)
+            _set_parm_int(bump, "inputType", 1)   # 1 = Tangent-Space Normal
+            bump.setInput(0, tex, 0)
+            if port:
+                _wire(mat_node, port, bump)
+            continue
+
+        # ── Bump (height map) → rsBumpMap ────────────────────────────────
+        if sub_type == "bump":
+            existing_bump = vopnet.node("rsBumpMap")
+            if existing_bump is None:
+                existing_bump = vopnet.createNode("redshift::BumpMap", "rsBumpMap")
+                _place(existing_bump, _COL_MID, r)
+                _set_parm_int(existing_bump, "inputType", 0)   # 0 = Height/Bump
+            existing_bump.setInput(0, tex, 0)
+            if port:
+                _wire(mat_node, port, existing_bump)
+            continue
+
+        # ── Displacement → rsDisplacement node ───────────────────────────
         if sub_type == "displacement":
             if disp_rs is None:
                 disp_rs = vopnet.createNode("redshift::Displacement", "rsDisplacement")
-                _place(disp_rs, _COL_MID, row)
-            # tex → displacement (input index 0)
+                _place(disp_rs, _COL_MID, r)
             disp_rs.setInput(0, tex, 0)
-            # displacement → material named port (OpenPBR only)
             if port:
                 _wire(mat_node, port, disp_rs)
+            continue
 
-        else:
-            if port:
-                _wire(mat_node, port, tex)
-
-        row -= _ROW_STEP
+        # ── Everything else: direct wire ─────────────────────────────────
+        if port:
+            _wire(mat_node, port, tex)
 
     vopnet.layoutChildren()
     _navigate_to(vopnet)
@@ -208,74 +264,110 @@ def build_rs_material(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _create_surface_material(vopnet) -> tuple:
-    """Create an RS OpenPBR Material node.
+    """Scan available VOP types for any Redshift OpenPBR variant.
 
-    First scans all available VOP node types for any Redshift OpenPBR
-    variant (case-insensitive).  Falls back to a hard-coded list, then
-    to StandardMaterial so that something always gets built.
+    Falls back to StandardMaterial so something always gets built.
     """
     import hou
+    vop_cat   = hou.vopNodeTypeCategory()
+    all_types = vop_cat.nodeTypes()
 
-    # ── 1. Dynamic scan: find any RS type whose name contains "openpbr" ──────
-    vop_cat  = hou.vopNodeTypeCategory()
-    all_types = vop_cat.nodeTypes()          # dict  name → HouNodeType
-    rs_openpbr_candidates = [
-        name for name in all_types
-        if "openpbr" in name.lower() and "redshift" in name.lower()
+    # Dynamic scan — catches any RS OpenPBR name variant
+    candidates = [
+        n for n in all_types
+        if "openpbr" in n.lower()
     ]
-    # Also catch names like "RSOpenPBR…" without the "redshift::" prefix
-    rs_openpbr_candidates += [
-        name for name in all_types
-        if "openpbr" in name.lower() and name not in rs_openpbr_candidates
-    ]
+    # Prefer names that also contain "redshift"
+    candidates.sort(key=lambda n: (0 if "redshift" in n.lower() else 1))
 
-    for node_type in rs_openpbr_candidates:
+    for node_type in candidates:
         try:
             node = vopnet.createNode(node_type, "RS_OpenPBR")
-            _notify("Created OpenPBR node as '%s'" % node_type)
+            _notify("OpenPBR node created: '%s'" % node_type)
             return node, _OPENPBR_PORTS
         except Exception:
             pass
 
-    # ── 2. Hard-coded fallback list ───────────────────────────────────────────
-    _OPENPBR_TYPES = (
+    # Hard-coded fallback list
+    for node_type in (
         "redshift::OpenPBRSurface",
+        "redshift::OpenPBRMaterial",
         "redshift::RSOpenPBRSurface",
         "RSOpenPBRSurface",
-        "RS_OpenPBR_Surface",
-    )
-    for node_type in _OPENPBR_TYPES:
+    ):
         try:
             node = vopnet.createNode(node_type, "RS_OpenPBR")
-            _notify("Created OpenPBR node as '%s'" % node_type)
+            _notify("OpenPBR node created: '%s'" % node_type)
             return node, _OPENPBR_PORTS
         except Exception:
             pass
 
-    # ── 3. Last resort: StandardMaterial (port table adapts automatically) ───
-    _notify(
-        "WARNING: RS OpenPBR Material not found — falling back to "
-        "StandardMaterial.  Available RS types with 'openpbr': %s"
-        % rs_openpbr_candidates
-    )
+    # Last resort: StandardMaterial
+    _notify("WARNING: OpenPBR not found, using StandardMaterial. "
+            "Run 'RS Node Diag' on the shelf to see available types.")
     node = vopnet.createNode("redshift::StandardMaterial", "RS_Material")
     return node, _SM_PORTS
 
 
-def _wire(dst, dst_port: str, src) -> None:
-    """Connect src output[0] → dst named input port.
+def _create_output_node(vopnet):
+    """Create the redshift_material output/collect node inside the vopnet."""
+    for type_name in ("redshift_material", "redshift::redshift_material"):
+        try:
+            node = vopnet.createNode(type_name, "redshift_material1")
+            return node
+        except Exception:
+            pass
+    _notify("Note: could not create redshift_material output node — RS may "
+            "locate the surface material automatically.")
+    return None
 
-    Uses setNamedInput (correct VOP API) with integer output index.
-    Falls back to setInput(inputIndex(port), src, 0).
-    Logs a warning on failure instead of silently swallowing it.
-    """
-    # Primary: setNamedInput with output index 0
+
+def _create_ao_composite(vopnet, albedo_tex, ao_tex, row):
+    """Create RSColorComposite (Multiply) blending albedo × AO."""
+    comp = None
+    for type_name in ("redshift::RSColorComposite", "RSColorComposite",
+                      "redshift::ColorComposite"):
+        try:
+            comp = vopnet.createNode(type_name, "rsAO_Composite")
+            break
+        except Exception:
+            pass
+    if comp is None:
+        _notify("WARNING: RSColorComposite node not available — "
+                "wiring albedo directly without AO composite.")
+        return albedo_tex
+
+    _place(comp, _COL_MID, row)
+
+    # Input 0 = base_color (albedo), Input 1 = blend_color (ao)
+    try:
+        comp.setNamedInput("base_color",  albedo_tex, 0)
+        comp.setNamedInput("blend_color", ao_tex,     0)
+    except Exception:
+        try:
+            comp.setInput(0, albedo_tex, 0)
+            comp.setInput(1, ao_tex,     0)
+        except Exception:
+            pass
+
+    # Composite mode — Multiply.  Parameter name varies by RS version;
+    # try the most common ones.  Typical index: 3 = Multiply.
+    for parm_name in ("compositingMode", "blendMode", "compositeMode", "mode"):
+        p = comp.parm(parm_name)
+        if p is not None:
+            p.set(3)   # 3 = Multiply in most RS versions
+            break
+
+    return comp
+
+
+def _wire(dst, dst_port: str, src) -> None:
+    """Connect src output[0] → dst named input port."""
     try:
         dst.setNamedInput(dst_port, src, 0)
         return
     except Exception:
         pass
-    # Fallback: look up port by name then use setInput
     try:
         idx = dst.inputIndex(dst_port)
         if idx >= 0:
