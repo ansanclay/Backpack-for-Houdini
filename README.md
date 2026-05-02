@@ -1,0 +1,219 @@
+# Backpack for Houdini
+
+**EN** | [한국어](#한국어)
+
+---
+
+## English
+
+A Houdini Python plugin that receives PBR materials from **[Moseng Backpack](https://github.com/ansanclay/Moseng-Backpack)** and automatically builds Redshift material networks — similar to how Megascans Bridge works.
+
+---
+
+### What it does
+
+- Listens on `localhost:29700` for incoming material payloads
+- Builds a complete **RS OpenPBR Material** network inside `/mat`
+- Adds a single `rsTexture_<name>` node to the active Material Builder (for single-image sends)
+
+#### Network built automatically
+
+```
+rsTexture_Albedo ──┐
+                   ├─ RSColorComposite (Multiply) ──→ OpenPBR.base_color
+rsTexture_Ao ──────┘
+rsTexture_Normal ──→ rsBumpMap (Tangent-Space) ────→ OpenPBR.geometry_normal
+rsTexture_Roughness ───────────────────────────────→ OpenPBR.specular_roughness
+rsTexture_Metallic  ───────────────────────────────→ OpenPBR.base_metalness
+rsTexture_Specular  ───────────────────────────────→ OpenPBR.specular_color
+rsTexture_Emissive  ───────────────────────────────→ OpenPBR.emission_color
+rsTexture_Opacity   ───────────────────────────────→ OpenPBR.geometry_opacity
+rsTexture_Displacement ──→ rsDisplacement ─────────→ redshift_material1.Displacement
+OpenPBR.outColor ──────────────────────────────────→ redshift_material1.Surface
+```
+
+- If both Normal and Bump maps are present, **Normal takes priority** (Bump is skipped)
+- AO is composited with Albedo using Multiply blend mode automatically
+
+---
+
+### Requirements
+
+- Houdini 19.5+ (Python 3.10 or 3.11)
+- Redshift for Houdini (3.6+ recommended for OpenPBR support)
+
+---
+
+### Installation
+
+1. Clone this repository:
+   ```bash
+   git clone https://github.com/ansanclay/Backpack-for-Houdini.git
+   ```
+
+2. Create a Houdini package file.  
+   Path: `~/houdini{VERSION}/packages/BackpackHou.json`
+
+   ```json
+   {
+       "path": "C:/path/to/Backpack-for-Houdini"
+   }
+   ```
+   Replace the path with where you cloned the repo.
+
+3. Restart Houdini — the **Backpack** shelf tab will appear automatically.
+
+---
+
+### Shelf Tools
+
+| Tool | Description |
+|------|-------------|
+| **Start Backpack** | Start the TCP server (port 29700) |
+| **Stop Backpack** | Stop the server |
+| **Reload Backpack** | Reload all modules after `git pull` — no restart needed |
+| **Backpack Status** | Show current server status |
+| **Build from Clipboard** | Paste a JSON payload and build a material manually |
+| **RS Node Diag** | List all available Redshift VOP node types — useful for debugging |
+
+---
+
+### Updating
+
+```bash
+cd /path/to/Backpack-for-Houdini
+git pull
+```
+
+Then click **Reload Backpack** on the shelf. No Houdini restart required.
+
+---
+
+### Project Structure
+
+```
+Backpack-for-Houdini/
+  package.json                        # Houdini package manifest
+  scripts/
+    456.py                            # Auto-start server on scene load
+    pythonrc.py                       # Module path setup at Python init
+  toolbar/
+    BackpackHou.shelf                 # Shelf tool definitions
+  python3.11libs/
+    backpack_hou/
+      __init__.py                     # start() / stop() / status()
+      server.py                       # TCP server (daemon thread)
+      material_builder.py             # Redshift network builder
+      protocol.py                     # Wire protocol helpers
+```
+
+---
+
+### Wire Protocol
+
+Communication uses the same length-prefixed JSON protocol as Megascans Bridge:
+
+```
+[ 4 bytes big-endian length ][ UTF-8 JSON body ]
+```
+
+Port: `29700`  
+The server ACKs immediately, then defers scene work to Houdini's main thread via `hdefereval`.
+
+---
+
+### License
+
+MIT
+
+---
+
+---
+
+## 한국어
+
+**[Moseng Backpack](https://github.com/ansanclay/Moseng-Backpack)**으로부터 PBR 머티리얼을 수신하여 Redshift 머티리얼 네트워크를 자동으로 빌드하는 Houdini Python 플러그인입니다. Megascans Bridge와 유사한 방식으로 동작합니다.
+
+---
+
+### 기능
+
+- `localhost:29700`에서 머티리얼 페이로드 수신 대기
+- `/mat` 안에 **RS OpenPBR Material** 네트워크 자동 빌드
+- 단일 이미지 전송 시 활성화된 Material Builder에 `rsTexture_<이름>` 노드 추가
+
+#### 자동으로 생성되는 네트워크
+
+```
+rsTexture_Albedo ──┐
+                   ├─ RSColorComposite (Multiply) ──→ OpenPBR.base_color
+rsTexture_Ao ──────┘
+rsTexture_Normal ──→ rsBumpMap (탄젠트 스페이스) ──→ OpenPBR.geometry_normal
+rsTexture_Roughness ───────────────────────────────→ OpenPBR.specular_roughness
+rsTexture_Metallic  ───────────────────────────────→ OpenPBR.base_metalness
+rsTexture_Specular  ───────────────────────────────→ OpenPBR.specular_color
+rsTexture_Emissive  ───────────────────────────────→ OpenPBR.emission_color
+rsTexture_Opacity   ───────────────────────────────→ OpenPBR.geometry_opacity
+rsTexture_Displacement ──→ rsDisplacement ─────────→ redshift_material1.Displacement
+OpenPBR.outColor ──────────────────────────────────→ redshift_material1.Surface
+```
+
+- Normal과 Bump 맵이 모두 있는 경우 **Normal 맵이 우선** 적용됩니다 (Bump는 무시)
+- AO 맵은 Albedo와 Multiply 블렌드로 자동 합성됩니다
+
+---
+
+### 요구 사항
+
+- Houdini 19.5 이상 (Python 3.10 또는 3.11)
+- Redshift for Houdini (OpenPBR 지원을 위해 3.6 이상 권장)
+
+---
+
+### 설치
+
+1. 저장소 클론:
+   ```bash
+   git clone https://github.com/ansanclay/Backpack-for-Houdini.git
+   ```
+
+2. Houdini 패키지 파일 생성.  
+   경로: `~/houdini{버전}/packages/BackpackHou.json`
+
+   ```json
+   {
+       "path": "C:/클론한/경로/Backpack-for-Houdini"
+   }
+   ```
+
+3. Houdini 재시작 — **Backpack** 셸프 탭이 자동으로 나타납니다.
+
+---
+
+### 셸프 도구
+
+| 도구 | 설명 |
+|------|------|
+| **Start Backpack** | TCP 서버 시작 (포트 29700) |
+| **Stop Backpack** | 서버 중지 |
+| **Reload Backpack** | `git pull` 후 모듈 리로드 — Houdini 재시작 불필요 |
+| **Backpack Status** | 현재 서버 상태 표시 |
+| **Build from Clipboard** | JSON 페이로드를 붙여넣어 수동으로 머티리얼 빌드 |
+| **RS Node Diag** | 사용 가능한 Redshift VOP 노드 타입 목록 표시 — 디버깅에 유용 |
+
+---
+
+### 업데이트
+
+```bash
+cd /path/to/Backpack-for-Houdini
+git pull
+```
+
+이후 셸프에서 **Reload Backpack**을 클릭하세요. Houdini 재시작이 필요 없습니다.
+
+---
+
+### 라이선스
+
+MIT
