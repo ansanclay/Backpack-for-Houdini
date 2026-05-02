@@ -3,16 +3,7 @@
     "version": "0.1.0",
     "env": [
         {
-            "PYTHONPATH": {
-                "method": "prepend",
-                "value" : "$PACKAGE/python3.11libs"
-            }
-        },
-        {
-            "HOUDINI_TOOLBAR_PATH": {
-                "method": "prepend",
-                "value" : "$PACKAGE/toolbar"
-            }
+            "PYTHONPATH": "$PACKAGE/python3.11libs"
         }
     ],
     "path"  : "$PACKAGE",
