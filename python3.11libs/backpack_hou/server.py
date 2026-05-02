@@ -105,6 +105,10 @@ class BackpackServer:
                 self._dispatch_import(msg, conn)
                 return   # conn closed inside _dispatch_import after ACK
 
+            elif action == "send_image":
+                self._dispatch_image(msg, conn)
+                return
+
             elif action == "ping":
                 _log("Ping from %s" % str(addr))
                 _send_response(conn, {"status": "pong"})
@@ -147,11 +151,33 @@ class BackpackServer:
             import hdefereval
             hdefereval.executeDeferred(_build_deferred, name, maps, preview)
         except ImportError:
-            # Fallback for non-Houdini / unit-test contexts
             _build_deferred(name, maps, preview)
 
+    def _dispatch_image(self, msg: dict, conn: socket.socket) -> None:
+        """ACK immediately, then add a rsTexture node to the active builder."""
+        path     = msg.get("path", "")
+        sub_type = msg.get("sub_type", "")
+        name     = msg.get("name", path)
 
-# ── Deferred builder (runs on main thread) ────────────────────────────────────
+        _send_response(conn, {
+            "status" : "received",
+            "message": "Adding rsTexture_%s to active builder" % (sub_type.capitalize() or "Texture"),
+        })
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+        _log("Received image: %r  sub_type: %r" % (name, sub_type))
+
+        try:
+            import hdefereval
+            hdefereval.executeDeferred(_image_deferred, path, sub_type, name)
+        except ImportError:
+            _image_deferred(path, sub_type, name)
+
+
+# ── Deferred callbacks (run on main thread) ───────────────────────────────────
 
 def _build_deferred(name: str, maps: dict, preview: str) -> None:
     from backpack_hou.material_builder import build_rs_material
@@ -161,6 +187,16 @@ def _build_deferred(name: str, maps: dict, preview: str) -> None:
     except Exception:
         traceback.print_exc()
         _log("ERROR building material %r — see Houdini console." % name)
+
+
+def _image_deferred(path: str, sub_type: str, name: str) -> None:
+    from backpack_hou.material_builder import add_texture_to_active_builder
+    try:
+        node_path = add_texture_to_active_builder(path, sub_type)
+        _log("Texture added: %r  →  %s" % (name, node_path))
+    except Exception as exc:
+        traceback.print_exc()
+        _log("ERROR adding texture: %s" % exc)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
