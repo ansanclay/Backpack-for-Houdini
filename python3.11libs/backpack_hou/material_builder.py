@@ -8,35 +8,38 @@ add_texture_to_active_builder(abs_path, sub_type)
     Node is named  rsTexture_<filename_stem>  (not the sub_type label).
 
 build_rs_material(mat_name, maps, parent_path="/mat")
-    Creates a full redshift_vopnet with redshift::OpenPBRSurface (or
-    StandardMaterial fallback) wired to all supplied texture maps.
+    Creates a full redshift_vopnet with redshift::OpenPBRSurface wired
+    to all supplied texture maps.  Raises RuntimeError if OpenPBR is not
+    available (no StandardMaterial fallback).
 
-OpenPBR wiring                     StandardMaterial fallback
-─────────────────────────────────  ──────────────────────────────
- albedo       → base_color          albedo       → diffuse_color
- roughness    → specular_roughness  roughness    → refl_roughness
- metallic     → base_metalness      metallic     → refl_metalness
- normal       → rsBumpMap(t) → geometry_normal   → rsBumpMap(t) → bump_input
- bump         → rsBumpMap(h) → geometry_normal   → rsBumpMap(h) → bump_input
- displacement → rsDisplacement → geometry_displacement  (standalone for SM)
- specular     → specular_color      specular     → refl_color
- emissive     → emission_color      emissive     → emission_color
- opacity      → geometry_opacity    opacity      → opacity_color
- translucency → transmission_weight translucency → ms_amount
- ao           → (node only)         ao           → (node only)
+OpenPBR wiring (direct — no intermediate nodes)
+────────────────────────────────────────────────
+ albedo       → base_color
+ roughness    → specular_roughness
+ metallic     → base_metalness
+ normal       → geometry_normal          (direct, no BumpMap)
+ bump         → geometry_normal          (direct, no BumpMap)
+ displacement → rsDisplacement → geometry_displacement
+ specular     → specular_color
+ emissive     → emission_color
+ opacity      → geometry_opacity
+ translucency → transmission_weight
+ ao           → (node created, no connection)
 """
 
 import re
 from pathlib import Path
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Port name tables  sub_type → (mat_input_port | None, needs_bump, is_raw)
+# Port name table  sub_type → (mat_input_port | None, _unused, is_raw)
+# All textures connect directly to the OpenPBR port — no intermediate nodes
+# except rsDisplacement (displacement) which uses a dedicated helper node.
 # ─────────────────────────────────────────────────────────────────────────────
 
 _OPENPBR_PORTS: dict[str, tuple[str | None, bool, bool]] = {
     "albedo"      : ("base_color",            False, False),
-    "normal"      : ("geometry_normal",       True,  True ),
-    "bump"        : ("geometry_normal",       True,  True ),
+    "normal"      : ("geometry_normal",       False, True ),   # direct — no BumpMap
+    "bump"        : ("geometry_normal",       False, True ),   # direct — no BumpMap
     "roughness"   : ("specular_roughness",    False, True ),
     "metallic"    : ("base_metalness",        False, True ),
     "specular"    : ("specular_color",        False, False),
@@ -46,21 +49,6 @@ _OPENPBR_PORTS: dict[str, tuple[str | None, bool, bool]] = {
     "ao"          : (None,                    False, True ),
     "translucency": ("transmission_weight",   False, True ),
     "gloss"       : (None,                    False, True ),
-}
-
-_SM_PORTS: dict[str, tuple[str | None, bool, bool]] = {
-    "albedo"      : ("diffuse_color",  False, False),
-    "normal"      : ("bump_input",     True,  True ),
-    "bump"        : ("bump_input",     True,  True ),
-    "roughness"   : ("refl_roughness", False, True ),
-    "metallic"    : ("refl_metalness", False, True ),
-    "specular"    : ("refl_color",     False, False),
-    "emissive"    : ("emission_color", False, False),
-    "opacity"     : ("opacity_color",  False, True ),
-    "displacement": (None,             False, True ),   # no direct SM port
-    "ao"          : (None,             False, True ),
-    "translucency": ("ms_amount",      False, True ),
-    "gloss"       : (None,             False, True ),
 }
 
 _PREFERRED_ORDER = [
@@ -130,9 +118,10 @@ def build_rs_material(
     maps: dict[str, str],
     parent_path: str = "/mat",
 ) -> str:
-    """Build a Redshift VOP network with OpenPBR (or SM fallback) material.
+    """Build a Redshift VOP network with RS OpenPBR Material.
 
     Returns the Houdini path of the created redshift_vopnet.
+    Raises RuntimeError if no OpenPBR node type is available.
     """
     import hou
 
@@ -177,15 +166,7 @@ def build_rs_material(
         if is_raw:
             _set_parm_int(tex, "tex0_colorSpace", 1)
 
-        if sub_type in ("normal", "bump") and needs_bump:
-            bump = _get_or_create_bump(vopnet, sub_type, row)
-            # tex → bump (input index 0)
-            bump.setInput(0, tex, 0)
-            # bump → material named port
-            if port:
-                _wire(mat_node, port, bump)
-
-        elif sub_type == "displacement":
+        if sub_type == "displacement":
             if disp_rs is None:
                 disp_rs = vopnet.createNode("redshift::Displacement", "rsDisplacement")
                 _place(disp_rs, _COL_MID, row)
@@ -212,19 +193,32 @@ def build_rs_material(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _create_surface_material(vopnet) -> tuple:
-    """Try OpenPBRSurface, fall back to StandardMaterial.
-    Returns (node, port_table_dict).
+    """Create an RS OpenPBR Material node.
+
+    Tries every known VOP type name for Redshift OpenPBR Surface across
+    different Redshift versions.  Raises RuntimeError if none are available
+    — we intentionally do NOT fall back to StandardMaterial.
     """
-    for node_type, table in (
-        ("redshift::OpenPBRSurface", _OPENPBR_PORTS),
-        ("redshift::StandardMaterial", _SM_PORTS),
-    ):
+    _OPENPBR_TYPES = (
+        "redshift::OpenPBRSurface",     # Redshift 3.6 +
+        "redshift::RSOpenPBRSurface",   # alternate namespace seen in some builds
+        "RS_OpenPBR_Surface",           # legacy naming
+        "RSOpenPBRSurface",             # no-namespace variant
+    )
+    tried = []
+    for node_type in _OPENPBR_TYPES:
         try:
-            node = vopnet.createNode(node_type, "RS_Material")
-            return node, table
-        except Exception:
-            pass
-    raise RuntimeError("No Redshift surface material node type is available.")
+            node = vopnet.createNode(node_type, "RS_OpenPBR")
+            _notify("Created OpenPBR node as '%s'" % node_type)
+            return node, _OPENPBR_PORTS
+        except Exception as exc:
+            tried.append("%s (%s)" % (node_type, exc))
+
+    raise RuntimeError(
+        "Could not create RS OpenPBR Material — tried:\n  " +
+        "\n  ".join(tried) +
+        "\nMake sure Redshift 3.6+ is installed and loaded."
+    )
 
 
 def _wire(dst, dst_port: str, src) -> None:
@@ -261,18 +255,6 @@ def _sort_maps(maps: dict[str, str]) -> list[tuple[str, str]]:
         if key not in _PREFERRED_ORDER:
             extras.append((key, val))
     return ordered + sorted(extras)
-
-
-def _get_or_create_bump(vopnet, sub_type: str, row: float):
-    existing = vopnet.node("rsBumpMap")
-    if existing:
-        return existing
-    import hou
-    bump = vopnet.createNode("redshift::BumpMap", "rsBumpMap")
-    _place(bump, _COL_MID, row)
-    # inputType: 0 = Height/Bump,  1 = Tangent-space Normal
-    _set_parm_int(bump, "inputType", 1 if sub_type == "normal" else 0)
-    return bump
 
 
 def _place(node, col: float, row: float) -> None:
