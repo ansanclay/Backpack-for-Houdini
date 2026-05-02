@@ -51,6 +51,21 @@ _OPENPBR_PORTS: dict[str, tuple[str | None, bool, bool]] = {
     "gloss"       : (None,                    False, True ),
 }
 
+_SM_PORTS: dict[str, tuple[str | None, bool, bool]] = {
+    "albedo"      : ("diffuse_color",  False, False),
+    "normal"      : ("bump_input",     False, True ),
+    "bump"        : ("bump_input",     False, True ),
+    "roughness"   : ("refl_roughness", False, True ),
+    "metallic"    : ("refl_metalness", False, True ),
+    "specular"    : ("refl_color",     False, False),
+    "emissive"    : ("emission_color", False, False),
+    "opacity"     : ("opacity_color",  False, True ),
+    "displacement": (None,             False, True ),
+    "ao"          : (None,             False, True ),
+    "translucency": ("ms_amount",      False, True ),
+    "gloss"       : (None,             False, True ),
+}
+
 _PREFERRED_ORDER = [
     "albedo", "normal", "bump", "roughness", "metallic",
     "specular", "ao", "emissive", "opacity", "translucency",
@@ -195,30 +210,56 @@ def build_rs_material(
 def _create_surface_material(vopnet) -> tuple:
     """Create an RS OpenPBR Material node.
 
-    Tries every known VOP type name for Redshift OpenPBR Surface across
-    different Redshift versions.  Raises RuntimeError if none are available
-    — we intentionally do NOT fall back to StandardMaterial.
+    First scans all available VOP node types for any Redshift OpenPBR
+    variant (case-insensitive).  Falls back to a hard-coded list, then
+    to StandardMaterial so that something always gets built.
     """
+    import hou
+
+    # ── 1. Dynamic scan: find any RS type whose name contains "openpbr" ──────
+    vop_cat  = hou.vopNodeTypeCategory()
+    all_types = vop_cat.nodeTypes()          # dict  name → HouNodeType
+    rs_openpbr_candidates = [
+        name for name in all_types
+        if "openpbr" in name.lower() and "redshift" in name.lower()
+    ]
+    # Also catch names like "RSOpenPBR…" without the "redshift::" prefix
+    rs_openpbr_candidates += [
+        name for name in all_types
+        if "openpbr" in name.lower() and name not in rs_openpbr_candidates
+    ]
+
+    for node_type in rs_openpbr_candidates:
+        try:
+            node = vopnet.createNode(node_type, "RS_OpenPBR")
+            _notify("Created OpenPBR node as '%s'" % node_type)
+            return node, _OPENPBR_PORTS
+        except Exception:
+            pass
+
+    # ── 2. Hard-coded fallback list ───────────────────────────────────────────
     _OPENPBR_TYPES = (
-        "redshift::OpenPBRSurface",     # Redshift 3.6 +
-        "redshift::RSOpenPBRSurface",   # alternate namespace seen in some builds
-        "RS_OpenPBR_Surface",           # legacy naming
-        "RSOpenPBRSurface",             # no-namespace variant
+        "redshift::OpenPBRSurface",
+        "redshift::RSOpenPBRSurface",
+        "RSOpenPBRSurface",
+        "RS_OpenPBR_Surface",
     )
-    tried = []
     for node_type in _OPENPBR_TYPES:
         try:
             node = vopnet.createNode(node_type, "RS_OpenPBR")
             _notify("Created OpenPBR node as '%s'" % node_type)
             return node, _OPENPBR_PORTS
-        except Exception as exc:
-            tried.append("%s (%s)" % (node_type, exc))
+        except Exception:
+            pass
 
-    raise RuntimeError(
-        "Could not create RS OpenPBR Material — tried:\n  " +
-        "\n  ".join(tried) +
-        "\nMake sure Redshift 3.6+ is installed and loaded."
+    # ── 3. Last resort: StandardMaterial (port table adapts automatically) ───
+    _notify(
+        "WARNING: RS OpenPBR Material not found — falling back to "
+        "StandardMaterial.  Available RS types with 'openpbr': %s"
+        % rs_openpbr_candidates
     )
+    node = vopnet.createNode("redshift::StandardMaterial", "RS_Material")
+    return node, _SM_PORTS
 
 
 def _wire(dst, dst_port: str, src) -> None:

@@ -7,6 +7,7 @@
     <memberTool name="backpack_stop"/>
     <memberTool name="backpack_status"/>
     <memberTool name="backpack_from_clipboard"/>
+    <memberTool name="backpack_rs_diag"/>
   </toolshelf>
 
   <!-- ── Start Server ─────────────────────────────────────────────────────── -->
@@ -61,6 +62,36 @@ try:
         build_rs_material(payload["name"], payload["maps"])
 except Exception as exc:
     hou.ui.displayMessage("Error: %s" % exc, severity=hou.severityType.Error)
+]]></script>
+  </tool>
+
+  <!-- ── RS Node Diagnostics ─────────────────────────────────────────────── -->
+  <tool name="backpack_rs_diag" label="RS Node Diag" icon="MISC_python">
+    <helpText><![CDATA[Lists all available Redshift VOP node types.
+Useful for finding the exact name of RS OpenPBR Material on your install.
+]]></helpText>
+    <script scriptType="python"><![CDATA[
+import hou
+
+vop_cat   = hou.vopNodeTypeCategory()
+all_types = sorted(vop_cat.nodeTypes().keys())
+
+rs_all     = [n for n in all_types if "redshift" in n.lower() or n.startswith("RS")]
+rs_openpbr = [n for n in rs_all    if "openpbr"  in n.lower()]
+rs_surface = [n for n in rs_all    if any(k in n.lower() for k in ("surface","material","pbr","standard"))]
+
+lines = []
+lines.append("=== RS OpenPBR candidates ===")
+lines += rs_openpbr if rs_openpbr else ["  (none found)"]
+lines.append("")
+lines.append("=== RS surface / material types ===")
+lines += rs_surface[:40]
+lines.append("")
+lines.append("Total RS types found: %d" % len(rs_all))
+
+msg = "\n".join(lines)
+print("[Backpack Diag]\n" + msg)
+hou.ui.displayMessage(msg, title="Backpack RS Diagnostics")
 ]]></script>
   </tool>
 
