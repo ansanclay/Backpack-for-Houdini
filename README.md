@@ -13,8 +13,14 @@ A Houdini Python plugin that receives PBR materials from **[Moseng Backpack](htt
 ### What it does
 
 - Listens on `localhost:29700` for incoming material payloads
-- Builds a complete **RS OpenPBR Material** network inside `/mat`
+- Builds a complete **RS OpenPBR Material** network inside `/mat` — or, sent to
+  Solaris, inside a **Material Library LOP** in `/stage`
 - Adds a single `rsTexture_<name>` node to the active Material Builder (for single-image sends)
+- Works with Moseng Backpack's **Project Browser** (protocol 2): tells Backpack
+  which scene is open, saves it as the next version, opens a version, and
+  imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
+  Solaris `/stage` (Reference LOP for USD / Alembic / bgeo, Volume LOP for VDB,
+  SOP Create LOP for anything else), appended after the display node
 
 #### Network built automatically
 
@@ -104,6 +110,7 @@ Backpack-for-Houdini/
       __init__.py                     # start() / stop() / status()
       server.py                       # TCP server (daemon thread)
       material_builder.py             # Redshift network builder
+      pipeline_ops.py                 # Scenes, cache imports, Solaris
       protocol.py                     # Wire protocol helpers
 ```
 
@@ -119,6 +126,16 @@ Communication uses the same length-prefixed JSON protocol as Megascans Bridge:
 
 Port: `29700`  
 The server ACKs immediately, then defers scene work to Houdini's main thread via `hdefereval`.
+`ping` and `save_scene` wait for the main thread instead, because Backpack needs their answer.
+
+| Action | Payload | Answer |
+|---|---|---|
+| `ping` | — | `status: pong`, `protocol: 2`, `hip`, `name`, `houdini`, `unsaved` |
+| `import_material` | `name`, `maps`, `context: obj \| stage` | `status: received` |
+| `send_image` | `path`, `sub_type`, `name` | `status: received` |
+| `save_scene` | `path` (must not exist) | `status: saved`, `path` — or `status: error` |
+| `open_scene` | `path` | `status: received` |
+| `import_cache` | `path` (`$F4` for sequences), `name`, `context: obj \| stage` | `status: received` |
 
 ---
 
@@ -139,8 +156,12 @@ MIT
 ### 기능
 
 - `localhost:29700`에서 머티리얼 페이로드 수신 대기
-- `/mat` 안에 **RS OpenPBR Material** 네트워크 자동 빌드
+- `/mat` 안에 **RS OpenPBR Material** 네트워크 자동 빌드 — Solaris로 보내면 `/stage`의
+  **Material Library LOP** 안에 빌드
 - 단일 이미지 전송 시 활성화된 Material Builder에 `rsTexture_<이름>` 노드 추가
+- Moseng Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
+  저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
+  (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다
 
 #### 자동으로 생성되는 네트워크
 

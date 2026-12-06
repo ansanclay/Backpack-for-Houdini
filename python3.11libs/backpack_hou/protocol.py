@@ -15,15 +15,26 @@ Payload schema (action = "import_material"):
         "displacement": "C:/Backpack/textures/rock/rock_disp_4k.exr",
         "ao"          : "C:/Backpack/textures/rock/rock_ao_4k.png"
     },
-    "preview": "C:/Backpack/.thumbs/rock_albedo_4k.png"   // optional
+    "preview": "C:/Backpack/.thumbs/rock_albedo_4k.png",  // optional
+    "context": "obj"                                      // or "stage" (Solaris)
 }
+
+Protocol 2 adds:
+  {"action": "ping"}                       → {"status": "pong", "protocol": 2,
+                                               "hip", "name", "houdini", "unsaved"}
+  {"action": "save_scene", "path": ...}    → {"status": "saved", "path"} | error
+  {"action": "open_scene", "path": ...}    → {"status": "received"}
+  {"action": "import_cache", "path": ".../fire.$F4.bgeo.sc", "name": "fire",
+   "kind": "bgeo.sc", "context": "obj" | "stage"} → {"status": "received"}
 """
 
 import json
 
 HOST             = "127.0.0.1"
 PORT             = 29700
-PROTOCOL_VERSION = 1
+# 2: ping answers with the open scene; save_scene, open_scene, import_cache;
+#    import_material takes "context": "stage" (Solaris material library).
+PROTOCOL_VERSION = 2
 
 # All recognized sub-type keys (matches backpack.constants.SUB_TYPE_PATTERNS labels)
 KNOWN_SUB_TYPES = {

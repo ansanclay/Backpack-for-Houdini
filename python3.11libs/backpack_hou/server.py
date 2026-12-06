@@ -1,16 +1,23 @@
-"""TCP server — listens for material payloads from Moseng Backpack.
+"""TCP server — listens for requests from Moseng Backpack.
 
 Runs in a daemon background thread so it never blocks Houdini's main loop.
-Sends an immediate ACK frame back to the caller, then defers the
-scene-graph work to the main thread via hdefereval.executeDeferred().
+Scene work always happens on the main thread: requests that only change the
+scene (materials, textures, cache imports, opening a scene) are ACKed at
+once and deferred with hdefereval.executeDeferred(); requests whose answer
+Backpack needs (ping with the open scene, saving a version) wait for the
+main thread with hdefereval.executeInMainThreadWithResult().
+
+Actions (protocol 2): ping, import_material (context "obj" | "stage"),
+send_image, save_scene, open_scene, import_cache.
 """
 
 import json
+import os
 import socket
 import threading
 import traceback
 
-from backpack_hou.protocol import HOST, PORT, recv_message
+from backpack_hou.protocol import HOST, PORT, PROTOCOL_VERSION, recv_message
 
 # ── Singleton ─────────────────────────────────────────────────────────────────
 
@@ -110,8 +117,36 @@ class BackpackServer:
                 return
 
             elif action == "ping":
-                _log("Ping from %s" % str(addr))
-                _send_response(conn, {"status": "pong"})
+                reply = {"status": "pong", "protocol": PROTOCOL_VERSION}
+                try:
+                    from backpack_hou import pipeline_ops
+                    reply.update(_on_main(pipeline_ops.session_info))
+                except Exception as exc:
+                    reply["error"] = str(exc)
+                _send_response(conn, reply)
+
+            elif action == "save_scene":
+                path = msg.get("path", "")
+                try:
+                    from backpack_hou import pipeline_ops
+                    saved = _on_main(pipeline_ops.save_scene, path)
+                    _log("Saved %s" % saved)
+                    _send_response(conn, {"status": "saved", "path": saved})
+                except Exception as exc:
+                    _log("ERROR saving %s: %s" % (path, exc))
+                    _send_response(conn, {"status": "error", "message": str(exc)})
+
+            elif action == "open_scene":
+                path = msg.get("path", "")
+                _send_response(conn, {"status": "received", "message": "Opening %s" % os.path.basename(path)})
+                _defer(_ops_call, "open_scene", path)
+
+            elif action == "import_cache":
+                name = msg.get("name", "cache")
+                context = msg.get("context", "obj")
+                where = "/stage" if context == "stage" else "/obj"
+                _send_response(conn, {"status": "received", "message": "Importing %s into %s" % (name, where)})
+                _defer(_ops_call, "import_cache", msg.get("path", ""), name, msg.get("kind", ""), context)
 
             else:
                 _log("Unknown action: %r" % action)
@@ -131,13 +166,15 @@ class BackpackServer:
         name      = msg.get("name", "Unnamed_Material")
         maps      = msg.get("maps", {})
         preview   = msg.get("preview", "")
+        context   = msg.get("context", "obj")
         safe_name = re.sub(r"[^A-Za-z0-9_]", "_", name).strip("_") or "Material"
+        where     = " in /stage" if context == "stage" else ""
 
         # Send ACK before closing the socket — Moseng Backpack is waiting
         _send_response(conn, {
             "status" : "received",
             "node"   : safe_name,
-            "message": "Building Redshift network for \"%s\"" % name,
+            "message": "Building Redshift network for \"%s\"%s" % (name, where),
         })
         try:
             conn.close()
@@ -147,11 +184,10 @@ class BackpackServer:
         _log("Received material: %r  maps: %s" % (name, list(maps.keys())))
 
         # Defer scene modification to Houdini's main thread
-        try:
-            import hdefereval
-            hdefereval.executeDeferred(_build_deferred, name, maps, preview)
-        except ImportError:
-            _build_deferred(name, maps, preview)
+        if context == "stage":
+            _defer(_ops_call, "import_material_stage", name, maps)
+        else:
+            _defer(_build_deferred, name, maps, preview)
 
     def _dispatch_image(self, msg: dict, conn: socket.socket) -> None:
         """ACK immediately, then add a rsTexture node to the active builder."""
@@ -212,7 +248,49 @@ def _image_deferred(path: str, sub_type: str, name: str) -> None:
         _log("ERROR adding texture: %s" % exc)
 
 
+def _ops_call(func_name: str, *args) -> None:
+    """Run a pipeline_ops function (reloaded, so pulled code takes effect)."""
+    import importlib
+    import sys
+    _reload_material_builder()
+    mod = sys.modules.get("backpack_hou.pipeline_ops")
+    if mod is not None:
+        importlib.reload(mod)
+    from backpack_hou import pipeline_ops
+    try:
+        result = getattr(pipeline_ops, func_name)(*args)
+        _log("%s → %s" % (func_name, result))
+    except Exception as exc:
+        traceback.print_exc()
+        _log("ERROR in %s: %s" % (func_name, exc))
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _ui() -> bool:
+    try:
+        import hou
+        return hou.isUIAvailable()
+    except Exception:
+        return False
+
+
+def _defer(fn, *args) -> None:
+    """Run `fn` on Houdini's main thread later (directly without a UI)."""
+    if _ui():
+        import hdefereval
+        hdefereval.executeDeferred(fn, *args)
+    else:
+        fn(*args)
+
+
+def _on_main(fn, *args):
+    """Run `fn` on Houdini's main thread and return its result."""
+    if _ui():
+        import hdefereval
+        return hdefereval.executeInMainThreadWithResult(fn, *args)
+    return fn(*args)
+
 
 def _send_response(conn: socket.socket, payload: dict) -> None:
     """Write one length-prefixed JSON frame to the open connection."""

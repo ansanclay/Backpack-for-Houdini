@@ -155,10 +155,13 @@ def build_rs_material(
     vopnet.moveToGoodPosition()
 
     # Destroy auto-generated children but preserve any output/collect node
+    # (redshift_material in /mat, redshift_usd_material in a Solaris
+    # Material Library — both take Surface and Displacement).
     out_node = None
     for child in list(vopnet.children()):
         type_name = child.type().name().lower()
-        if "redshift_material" in type_name and "surface" not in type_name:
+        is_output = "redshift_material" in type_name or "redshift_usd_material" in type_name
+        if is_output and "surface" not in type_name:
             out_node = child   # keep the output node
         else:
             child.destroy()
