@@ -29,7 +29,10 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   `s@variation`, `i@lod`, `p@orient`, `f@pscale` for a plant's instancer. Variations are picked
   at random, by noise, or by a painted 0..1 point attribute. Orientation: up = world Y,
   the object's normal or a set normal, random rotation with its own seed, and a wind lean
-  (direction, angle, noise variation). pscale = Scale × fit(rand ^ Power, Min, Max). **Set LOD From Camera** (Solaris or
+  (direction, angle, noise variation). pscale = Scale × fit(rand ^ Power, Min, Max).
+  Optimize tab: **Occlusion LOD** raises the LOD of points hidden behind geometry (the surface or
+  the optional second input) with their depth behind it; **Frustum** removes points outside the
+  camera view (with padding) or gives them LOD Max. **Set LOD From Camera** (Solaris or
   object camera) gives LOD Min near the camera and LOD Max (the plant's last LOD) at Far; it turns
   on the plant's **Load Every LOD**, which makes one prototype per variation and LOD (`Var3_LOD2`)
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
@@ -186,6 +189,8 @@ MIT
   `p@orient`, `f@pscale`을 쓰는 Scatter. 바리에이션은 랜덤·노이즈·페인트한 0..1 포인트 속성으로 지정.
   방향: 위쪽 축(월드 Y / 오브젝트 노멀 따라가기 / 노멀 지정), 회전 시드가 따로 있는 랜덤 회전, 바람 기울기
   (방향·각도·노이즈 변화). pscale = Scale × fit(rand ^ Power, Min, Max).
+  Optimize 탭: **Occlusion LOD**는 지오메트리(표면 또는 선택적 두 번째 입력)에 가려진 포인트의 LOD를
+  가려진 깊이에 따라 올리고, **Frustum**은 카메라 화면 밖(패딩 포함) 포인트를 지우거나 LOD Max로 둡니다.
   **Set LOD From Camera**(Solaris 또는 오브젝트 카메라)는 카메라 가까이 LOD Min, Far에서 LOD Max(식물의
   마지막 LOD)를 주고, 식물의 **Load Every LOD**(Var·LOD마다 프로토타입, `Var3_LOD2`)를 켭니다
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로

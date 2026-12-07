@@ -10,7 +10,8 @@ wrangle that writes the attributes the plant's Point Instancer reads:
                        plant has "Load Every LOD" on
     s@variation        "Var3"
     i@variation_index  index into the plant's variations
-    i@lod              the LOD (fixed, or by distance to a camera)
+    i@lod              the LOD: fixed, or by distance to a camera, raised
+                       for points hidden behind geometry (occlusion)
     p@orient           up (world, the surface normal or a set vector),
                        random rotation around it, then the wind lean
     f@pscale           Scale * fit(rand ^ Power, Scale Min, Scale Max)
@@ -24,6 +25,42 @@ import hou
 TYPE = "backpack::plant_scatter"
 LABEL = "Hassan Scatter"
 HDA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "otls", "hassan_scatter.hda")
+
+# The camera, read once per cook into detail attributes (dropped at the end).
+CAMERA = r'''// Hassan Scatter: the camera for LOD / frustum / occlusion.
+if (!chi("../lod_from_camera") && !chi("../frustum"))
+    return;
+matrix m = ident();
+float focal = 50, hap = 41.4214, vap = 23.2995;
+if (chi("../camera_source") == 0) {
+    string st = "op:" + chs("../camera_lop_path");
+    string prim = chs("../camera_prim");
+    if (!usd_isprim(st, prim)) {
+        warning("No camera prim %s on %s.", prim, chs("../camera_lop_path"));
+        return;
+    }
+    m = usd_worldtransform(st, prim);
+    focal = usd_attrib(st, prim, "focalLength");
+    hap = usd_attrib(st, prim, "horizontalAperture");
+    vap = usd_attrib(st, prim, "verticalAperture");
+} else {
+    string c = chs("../camera_obj_path");
+    if (c == "") {
+        warning("Set Camera Object.");
+        return;
+    }
+    m = optransform(c);
+    focal = chf(c + "/focal");
+    hap = chf(c + "/aperture");
+    vap = hap * chf(c + "/resy") / max(1e-6, chf(c + "/resx") * chf(c + "/aspect"));
+}
+4@__cam = m;
+4@__cam_inv = invert(m);
+// Half the view at distance 1 (the camera looks down -Z).
+f@__cam_tanx = hap / max(1e-6, 2 * focal);
+f@__cam_tany = vap / max(1e-6, 2 * focal);
+i@__cam_ok = 1;
+'''
 
 # Read the plant through hidden parameters so the wrangle only does ch("../x").
 PLANT = 'chs("plant")'
@@ -51,16 +88,47 @@ s@variation = vars[idx];
 i@variation_index = idx;
 
 int lod = chi("../lod");
-if (chi("../lod_from_camera")) {
-    matrix m = chi("../camera_source") == 0
-        ? usd_worldtransform("op:" + chs("../camera_lop_path"), chs("../camera_prim"))
-        : optransform(chs("../camera_obj_path"));
+int lod_min = chi("../lod_min"), lod_max = chi("../lod_max");
+int cam_ok = detail(0, "__cam_ok");
+if (cam_ok) {
+    matrix m = detail(0, "__cam");
     vector cam = {0, 0, 0} * m;
-    lod = int(rint(fit(distance(@P, cam), chf("../near"), chf("../far"),
-                       chi("../lod_min"), chi("../lod_max"))));
-    if (!chi("../all_lods"))
-        warning("Turn on Load Every LOD on the plant for a LOD per instance.");
+    if (chi("../frustum")) {
+        matrix inv = detail(0, "__cam_inv");
+        vector pc = @P * inv;
+        float pad = 1 + chf("../frustum_padding");
+        float tanx = detail(0, "__cam_tanx"), tany = detail(0, "__cam_tany");
+        int inside = pc.z < 0 && abs(pc.x) <= -pc.z * tanx * pad && abs(pc.y) <= -pc.z * tany * pad;
+        if (!inside) {
+            if (chi("../frustum_mode") == 0) {
+                removepoint(0, @ptnum);
+                return;
+            }
+            lod = lod_max;
+        }
+    }
+    if (chi("../lod_from_camera")) {
+        int far_lod = lod;
+        lod = int(rint(fit(distance(@P, cam), chf("../near"), chf("../far"), lod_min, lod_max)));
+        if (chi("../frustum") && chi("../frustum_mode") == 1)
+            lod = max(lod, far_lod);
+        if (chi("../occlusion")) {
+            // Hidden behind geometry: the LOD grows with the distance from
+            // where the camera's ray first meets geometry to the point.
+            int occ = npoints(2) > 0 ? 2 : 1;
+            vector d = @P - cam;
+            float len = length(d);
+            vector hit_p, hit_uvw;
+            if (len > 0 && intersect(occ, cam, d * (1 - (1e-3 + len * 1e-4) / len), hit_p, hit_uvw) >= 0) {
+                float depth = distance(@P, hit_p);
+                lod = max(lod, int(rint(fit(depth, 0, chf("../occlusion_depth"), lod_min, lod_max))));
+                i@occluded = 1;
+            }
+        }
+    }
 }
+if (lod != chi("../lod") && !chi("../all_lods"))
+    warning("Turn on Load Every LOD on the plant for a LOD per instance.");
 i@lod = clamp(lod, 0, chi("../plant_max_lod"));
 s@variant = chi("../all_lods") ? sprintf("%s_LOD%d", vars[idx], i@lod) : vars[idx];
 
@@ -94,11 +162,11 @@ float sr = pow(rand(set(@ptnum, chf("../scale_seed"), 3.17)), chf("../scale_powe
 f@pscale = chf("../scale") * fit01(sr, chf("../scale_min"), chf("../scale_max"));
 '''
 
-# Turning on LOD From Camera needs one prototype per LOD on the plant.
+# A LOD per instance needs one prototype per LOD on the plant.
 CAMERA_CALLBACK = (
     "n = kwargs['node']; p = hou.node(n.evalParm('plant')); "
-    "p is not None and n.evalParm('lod_from_camera') and p.parm('all_lods') is not None "
-    "and p.parm('all_lods').set(1)")
+    "p is not None and p.parm('all_lods') is not None and (n.evalParm('lod_from_camera') "
+    "or (n.evalParm('frustum') and n.evalParm('frustum_mode') == 1)) and p.parm('all_lods').set(1)")
 
 HELP = """= Hassan Scatter =
 
@@ -123,8 +191,12 @@ __Wind__ direction by Angle, varied by noise. Scale: pscale =
 Scale * fit(rand ^ Power, Scale Min, Scale Max); Power above 1 makes more
 small instances.
 
-With __LOD From Camera__ on, instances near the camera get LOD Min and
-instances at Far get LOD Max. This turns on __Load Every LOD__ on the
+Optimize tab: with __Set LOD From Camera__ on, instances near the camera
+get LOD Min and instances at Far get LOD Max. __Occlusion LOD__ raises the
+LOD of points hidden behind geometry (the surface, or the second input):
+0 where the view is just blocked, LOD Max at Occlusion Depth behind it.
+__Frustum__ removes points outside the camera view (plus Padding), or
+gives them LOD Max. A LOD per instance turns on __Load Every LOD__ on the
 plant, which loads one prototype per variation and LOD.
 """
 
@@ -232,40 +304,59 @@ def _parms() -> hou.ParmTemplateGroup:
     transform = hou.FolderParmTemplate("transform_folder", "Transform", (orient, wind, scale),
                                        folder_type=hou.folderType.Tabs)
 
-    lod = hou.FolderParmTemplate("lod_folder", "LOD", (
-        _p(hou.IntParmTemplate, "lod", "LOD", 1, default_expression=('ch(%s + "/lod")' % PLANT,),
-                            min=0, max=8, disable_when="{ lod_from_camera == 1 }",
-                            help="LOD of every instance (with Load Every LOD on the plant)."),
-        _p(hou.ToggleParmTemplate, "lod_from_camera", "Set LOD From Camera", default_value=False,
-                               script_callback=CAMERA_CALLBACK,
-                               script_callback_language=hou.scriptLanguage.Python,
-                               help="Near the camera LOD Min, at Far LOD Max. Turns on "
-                                    "Load Every LOD on the plant."),
+    no_camera = "{ lod_from_camera == 0 frustum == 0 }"
+    camera = hou.FolderParmTemplate("camera_folder", "Camera", (
         _p(hou.MenuParmTemplate, "camera_source", "Camera", ("lop", "obj"),
-                             ("Solaris Camera", "Object Camera"), default_value=0,
-                             hide_when="{ lod_from_camera == 0 }"),
+           ("Solaris Camera", "Object Camera"), default_value=0, hide_when=no_camera),
         _node_ref("camera_lop", "Camera Stage", "!!LOP!!",
-                  "{ lod_from_camera == 0 } { camera_source != lop }",
+                  "%s { camera_source != lop }" % no_camera,
                   "A LOP whose stage has the camera (not one downstream of this instancer)."),
         _p(hou.StringParmTemplate, "camera_prim", "Camera Prim", 1, default_value=("/cameras/camera1",),
-                               hide_when="{ lod_from_camera == 0 } { camera_source != lop }"),
+           hide_when="%s { camera_source != lop }" % no_camera),
         _node_ref("camera_obj", "Camera Object", "!!OBJ/CAMERA!!",
-                  "{ lod_from_camera == 0 } { camera_source != obj }", None),
+                  "%s { camera_source != obj }" % no_camera, None),
+    ), folder_type=hou.folderType.Simple)
+    lod = hou.FolderParmTemplate("lod_box", "LOD", (
+        _p(hou.IntParmTemplate, "lod", "LOD", 1, default_expression=('ch(%s + "/lod")' % PLANT,),
+           min=0, max=8, disable_when="{ lod_from_camera == 1 }",
+           help="LOD of every instance (with Load Every LOD on the plant)."),
+        _p(hou.ToggleParmTemplate, "lod_from_camera", "Set LOD From Camera", default_value=False,
+           script_callback=CAMERA_CALLBACK, script_callback_language=hou.scriptLanguage.Python,
+           help="Near the camera LOD Min, at Far LOD Max. Turns on Load Every LOD on the plant."),
         _p(hou.FloatParmTemplate, "near", "Near", 1, default_value=(5,), max=100,
-                              hide_when="{ lod_from_camera == 0 }",
-                              help="Distance that gets LOD Min."),
+           hide_when="{ lod_from_camera == 0 }", help="Distance that gets LOD Min."),
         _p(hou.FloatParmTemplate, "far", "Far", 1, default_value=(100,), max=1000,
-                              hide_when="{ lod_from_camera == 0 }",
-                              help="Distance that gets LOD Max."),
+           hide_when="{ lod_from_camera == 0 }", help="Distance that gets LOD Max."),
         _p(hou.IntParmTemplate, "lod_min", "LOD Min", 1, default_value=(0,), max=8,
-                            hide_when="{ lod_from_camera == 0 }"),
+           hide_when="{ lod_from_camera == 0 }"),
         _p(hou.IntParmTemplate, "lod_max", "LOD Max", 1,
-                            default_expression=('ch(%s + "/max_lod")' % PLANT,), max=8,
-                            hide_when="{ lod_from_camera == 0 }",
-                            help="Defaults to the plant's last LOD."),
-    ), folder_type=hou.folderType.Tabs)
+           default_expression=('ch(%s + "/max_lod")' % PLANT,), max=8,
+           hide_when="{ lod_from_camera == 0 frustum == 0 }",
+           help="Defaults to the plant's last LOD."),
+        _p(hou.ToggleParmTemplate, "occlusion", "Occlusion LOD", default_value=False,
+           hide_when="{ lod_from_camera == 0 }",
+           help="Raise the LOD of points the camera can't see because geometry (the surface, "
+                "or the second input) is in front of them."),
+        _p(hou.FloatParmTemplate, "occlusion_depth", "Occlusion Depth", 1, default_value=(10,), max=100,
+           hide_when="{ lod_from_camera == 0 }", disable_when="{ occlusion == 0 }",
+           help="How far behind the blocking geometry a point reaches LOD Max "
+                "(LOD Min where the view is just blocked)."),
+    ), folder_type=hou.folderType.Simple)
+    frustum = hou.FolderParmTemplate("frustum_box", "Frustum", (
+        _p(hou.ToggleParmTemplate, "frustum", "Frustum", default_value=False,
+           script_callback=CAMERA_CALLBACK, script_callback_language=hou.scriptLanguage.Python,
+           help="Points outside the camera view."),
+        _p(hou.MenuParmTemplate, "frustum_mode", "Outside", ("remove", "lod_max"),
+           ("Remove Points", "Use LOD Max"), default_value=0, disable_when="{ frustum == 0 }",
+           script_callback=CAMERA_CALLBACK, script_callback_language=hou.scriptLanguage.Python),
+        _p(hou.FloatParmTemplate, "frustum_padding", "Padding", 1, default_value=(0.1,), max=1,
+           disable_when="{ frustum == 0 }",
+           help="Widens the view by this fraction, so instances at the edge stay."),
+    ), folder_type=hou.folderType.Simple)
+    optimize = hou.FolderParmTemplate("optimize_folder", "Optimize", (camera, lod, frustum),
+                                      folder_type=hou.folderType.Tabs)
 
-    for f in (scatter, variation, transform, lod):
+    for f in (scatter, variation, transform, optimize):
         g.append(f)
     return g
 
@@ -284,6 +375,8 @@ def build() -> str:
         os.remove(path)
     geo = hou.node("/obj").createNode("geo", "build_hassan_scatter")
     sub = geo.createNode("subnet", "hassan_scatter")
+    sub.parm("label1").set("Surface")
+    sub.parm("label2").set("Occluders (optional)")
     surface = sub.indirectInputs()[0]
     scatter = sub.createNode("scatter", "scatter")
     scatter.setInput(0, surface)
@@ -293,19 +386,25 @@ def build() -> str:
     # Where each point came from, for Follow Object's Normal.
     scatter.parm("useprimnumattrib").set(1)
     scatter.parm("useprimuvwattrib").set(1)
+    camera = sub.createNode("attribwrangle", "camera")
+    camera.parm("class").set("detail")
+    camera.parm("snippet").set(CAMERA)
+    camera.setInput(0, scatter)
     wrangle = sub.createNode("attribwrangle", "variants")
     wrangle.parm("snippet").set(WRANGLE)
-    wrangle.setInput(0, scatter)
+    wrangle.setInput(0, camera)
     wrangle.setInput(1, surface)
+    wrangle.setInput(2, sub.indirectInputs()[1])
     clean = sub.createNode("attribdelete", "clean")
     clean.parm("ptdel").set("sourceprim sourceprimuv")
+    clean.parm("dtldel").set("__cam*")
     clean.setInput(0, wrangle)
     out = sub.createNode("output", "output0")
     out.setInput(0, clean)
     sub.layoutChildren()
 
     node = sub.createDigitalAsset(name=TYPE, hda_file_name=path, description=LABEL,
-                                  min_num_inputs=1, max_num_inputs=1)
+                                  min_num_inputs=1, max_num_inputs=2)
     d = node.type().definition()
     d.setParmTemplateGroup(_parms())
     d.addSection("Help", HELP)
