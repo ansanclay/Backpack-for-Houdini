@@ -38,6 +38,14 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   camera view (with padding) or gives them LOD Max. **Set LOD From Camera** (Solaris or
   object camera) gives LOD Min near the camera and LOD Max (the plant's last LOD) at Far; it turns
   on the plant's **Load Every LOD**, which makes one prototype per variation and LOD (`Var3_LOD2`)
+- **Hassan Project** OBJ and **Hassan Cache** SOP (`otls/hassan_project.hda`, `otls/hassan_cache.hda`,
+  built by `hython tools/build_hassan_pipeline.py` in Houdini 20.5) read the scene's place in a
+  Moseng's Backpack project (the nearest folder above the hip file with `cache/pipeline.json`;
+  `hassan_hou/project.py`). Hassan Project finds the shot or asset, its frame range, FPS and
+  resolution, and **Apply to Scene** sets `$JOB`, `$PROJECT`, `$ENTITY`, `$SHOT` / `$ASSET`,
+  `$CACHE`, `$RENDER` (scene variables, saved with the hip file) and the timeline. Hassan Cache is a
+  File Cache that writes `$CACHE/<name>/v<N>/<name>_v<N>.$F4.bgeo.sc` (Version Up / Latest, the
+  versions on disk), which the Project Browser lists as a versioned product of the shot
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -133,6 +141,7 @@ Moseng_Hassan/
       server.py                       # TCP server (daemon thread)
       material_builder.py             # Redshift network builder
       pipeline_ops.py                 # Scenes, cache imports, Solaris
+      project.py                      # The scene's project / shot (Hassan Project, Hassan Cache)
       protocol.py                     # Wire protocol helpers
 ```
 
@@ -198,6 +207,13 @@ MIT
   가려진 깊이에 따라 올리고, **Frustum**은 카메라 화면 밖(패딩 포함) 포인트를 지우거나 LOD Max로 둡니다.
   **Set LOD From Camera**(Solaris 또는 오브젝트 카메라)는 카메라 가까이 LOD Min, Far에서 LOD Max(식물의
   마지막 LOD)를 주고, 식물의 **Load Every LOD**(Var·LOD마다 프로토타입, `Var3_LOD2`)를 켭니다
+- **Hassan Project** OBJ와 **Hassan Cache** SOP(`otls/hassan_project.hda`, `otls/hassan_cache.hda`,
+  Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드)는 씬이 Moseng's Backpack 프로젝트의
+  어디에 있는지 읽습니다(hip 파일 위로 가장 가까운 `cache/pipeline.json` 폴더; `hassan_hou/project.py`).
+  Hassan Project는 샷/에셋과 프레임 범위·FPS·해상도를 찾고, **Apply to Scene**으로 `$JOB`, `$PROJECT`,
+  `$ENTITY`, `$SHOT` / `$ASSET`, `$CACHE`, `$RENDER`(씬 변수, hip에 저장)와 타임라인을 설정합니다.
+  Hassan Cache는 `$CACHE/<이름>/v<N>/<이름>_v<N>.$F4.bgeo.sc`로 쓰는 File Cache(Version Up / Latest,
+  디스크에 있는 버전 표시)이고, Project Browser가 이를 샷의 버전 있는 프로덕트로 보여 줍니다
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다
