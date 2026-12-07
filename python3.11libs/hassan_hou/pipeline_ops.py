@@ -72,7 +72,8 @@ def add_to_stage(node) -> None:
     current = None
     for n in stage.children():
         # hou.Node compares by node (`is` compares Python wrappers).
-        if n != node and n.isDisplayFlagSet():
+        # Only LOPs have a display flag (/stage can also hold ROPs).
+        if n != node and isinstance(n, hou.LopNode) and n.isDisplayFlagSet():
             current = n
             break
     if current is not None and len(node.inputConnectors()) > 0:
