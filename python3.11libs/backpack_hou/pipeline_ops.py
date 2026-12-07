@@ -11,8 +11,9 @@ import_cache(path, name, kind, context)
       context "stage" → Solaris: a Reference LOP (USD, Alembic, bgeo), a
                         Volume LOP (VDB) or a SOP Create LOP (anything else),
                         appended after the /stage display node
-import_material_stage(name, maps)
-    a Redshift material inside a Material Library LOP in /stage
+import_material_stage(name, maps, renderer)
+    a Redshift / Karma / MaterialX / Arnold material in the Material
+    Library LOP the user has active (stage_materials.py)
 add_to_stage(node)              append a LOP after the display node
 """
 
@@ -132,13 +133,10 @@ def import_cache(path: str, name: str, kind: str = "", context: str = "obj") -> 
     return node.path()
 
 
-def import_material_stage(name: str, maps: dict) -> str:
-    """Build the Redshift material in a Material Library LOP (Solaris)."""
-    from backpack_hou.material_builder import build_rs_material
+def import_material_stage(name: str, maps: dict, renderer: str = "redshift") -> str:
+    """Build the material for `renderer` in the active Material Library LOP."""
+    import importlib
+    from backpack_hou import stage_materials
 
-    stage = hou.node("/stage")
-    lib = stage.createNode("materiallibrary", _unique(stage, safe_name(name, "material") + "_mtl"))
-    vop = build_rs_material(name, maps, parent_path=lib.path())
-    add_to_stage(lib)
-    lib.setSelected(True, clear_all_selected=True)
-    return vop
+    importlib.reload(stage_materials)
+    return stage_materials.build_stage_material(name, maps, renderer)

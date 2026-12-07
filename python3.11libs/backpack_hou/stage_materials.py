@@ -1,0 +1,222 @@
+"""Materials for Solaris, built in the Material Library LOP the user has active.
+
+active_material_library()            the library to build in (never created)
+build_stage_material(name, maps, renderer)
+    renderer "redshift" → RS material builder (material_builder.build_rs_material)
+             "karma"    → Karma Material Builder (MaterialX standard surface)
+             "mtlx"     → MaterialX Builder
+             "arnold"   → Arnold Material Builder (standard_surface)
+
+Map keys are Backpack sub-types (albedo, ao, normal, bump, roughness,
+metallic, specular, emissive, opacity, translucency, displacement).
+"""
+
+import re
+
+import hou
+
+RENDERERS = ("redshift", "karma", "mtlx", "arnold")
+
+# sub-type → (standard surface input, image type, colour data)
+_MTLX_PORTS = {
+    "albedo": ("base_color", "color3", True),
+    "roughness": ("specular_roughness", "default", False),
+    "metallic": ("metalness", "default", False),
+    "specular": ("specular_color", "color3", True),
+    "emissive": ("emission_color", "color3", True),
+    "opacity": ("opacity", "color3", False),
+    "translucency": ("transmission", "default", False),
+}
+_ARNOLD_PORTS = {
+    "albedo": ("base_color", True),
+    "roughness": ("specular_roughness", False),
+    "metallic": ("metalness", False),
+    "specular": ("specular_color", True),
+    "emissive": ("emission_color", True),
+    "opacity": ("opacity", False),
+    "translucency": ("transmission", False),
+}
+# Single-channel inputs read the image's red channel.
+_ARNOLD_FLOAT = {"specular_roughness", "metalness", "transmission"}
+
+_ORDER = ("albedo", "ao", "normal", "bump", "roughness", "metallic", "specular",
+          "emissive", "opacity", "translucency", "displacement")
+
+
+def _is_library(node) -> bool:
+    return node is not None and node.type().name() == "materiallibrary"
+
+
+def active_material_library():
+    """The Material Library LOP the user is working in: the one open in the
+    Network Editor (or containing it), else the current / selected one,
+    else the only one in /stage. None if there is no clear choice."""
+    candidates = []
+    if hou.isUIAvailable():
+        editor = hou.ui.paneTabOfType(hou.paneTabType.NetworkEditor)
+        if editor is not None:
+            node = editor.pwd()
+            while node is not None:
+                candidates.append(node)
+                node = node.parent()
+            candidates.append(editor.currentNode())
+    candidates.extend(hou.selectedNodes())
+    for node in candidates:
+        if _is_library(node):
+            return node
+    stage = hou.node("/stage")
+    libs = [n for n in stage.allSubChildren() if _is_library(n)] if stage else []
+    return libs[0] if len(libs) == 1 else None
+
+
+def build_stage_material(name: str, maps: dict, renderer: str = "redshift") -> str:
+    """Build the material in the active Material Library; returns its path."""
+    if renderer not in RENDERERS:
+        raise ValueError("unknown renderer %r" % renderer)
+    lib = active_material_library()
+    if lib is None:
+        raise RuntimeError(
+            "No active Material Library: select a Material Library LOP "
+            "in /stage (or dive into one) and send again."
+        )
+    if renderer == "redshift":
+        if hou.nodeType(hou.vopNodeTypeCategory(), "redshift_vopnet") is None:
+            raise RuntimeError("Redshift is not available in this Houdini.")
+        from backpack_hou.material_builder import build_rs_material
+        path = build_rs_material(name, maps, parent_path=lib.path())
+    elif renderer == "arnold":
+        if hou.nodeType(hou.vopNodeTypeCategory(), "arnold_materialbuilder") is None:
+            raise RuntimeError("Arnold (HtoA) is not available in this Houdini.")
+        path = _build_arnold(lib, name, maps)
+    else:
+        path = _build_mtlx(lib, name, maps, karma=renderer == "karma")
+    node = hou.node(path)
+    node.setSelected(True, clear_all_selected=True)
+    return path
+
+
+def _sorted(maps: dict):
+    return sorted(maps.items(), key=lambda kv: _ORDER.index(kv[0]) if kv[0] in _ORDER else len(_ORDER))
+
+
+def _node_name(lib, name: str) -> str:
+    base = re.sub(r"[^A-Za-z0-9_]", "_", name or "").strip("_") or "Material"
+    if base[0].isdigit():
+        base = "_" + base
+    unique, i = base, 1
+    while lib.node(unique) is not None:
+        i += 1
+        unique = "%s%d" % (base, i)
+    return unique
+
+
+# ── MaterialX / Karma ────────────────────────────────────────────────────────
+
+def _build_mtlx(lib, name: str, maps: dict, karma: bool) -> str:
+    import voptoolutils
+
+    node_name = _node_name(lib, name)
+    sub = lib.createNode("subnet", node_name)
+    if karma:
+        voptoolutils._setupMtlXBuilderSubnet(
+            subnet_node=sub, name=node_name, mask=voptoolutils.KARMAMTLX_TAB_MASK,
+            folder_label="Karma Material Builder", render_context="kma")
+    else:
+        voptoolutils._setupMtlXBuilderSubnet(
+            subnet_node=sub, name=node_name, mask=voptoolutils.MTLX_TAB_MASK,
+            folder_label="MaterialX Builder", render_context="mtlx")
+    sub.setComment("Backpack: " + name)
+    surface = sub.node("mtlxstandard_surface")
+    displace = sub.node("mtlxdisplacement")
+
+    def image(sub_type, path, signature, color):
+        img = sub.createNode("mtlximage", "img_" + sub_type)
+        img.parm("signature").set(signature)
+        img.parm("file").set(path)
+        img.parm("filecolorspace").set("srgb_texture" if color else "Raw")
+        return img
+
+    for sub_type, path in _sorted(maps):
+        if sub_type == "ao":
+            continue
+        if sub_type == "albedo":
+            img = image("albedo", path, "color3", True)
+            if "ao" in maps:
+                ao = image("ao", maps["ao"], "color3", False)
+                mul = sub.createNode("mtlxmultiply", "albedo_x_ao")
+                mul.parm("signature").set("color3")
+                mul.setNamedInput("in1", img, 0)
+                mul.setNamedInput("in2", ao, 0)
+                img = mul
+            surface.setNamedInput("base_color", img, 0)
+        elif sub_type == "normal":
+            img = image("normal", path, "vector3", False)
+            nmap = sub.createNode("mtlxnormalmap", "normalmap")
+            nmap.setNamedInput("in", img, 0)
+            surface.setNamedInput("normal", nmap, 0)
+        elif sub_type == "bump":
+            if "normal" in maps:
+                continue   # a normal map takes priority
+            img = image("bump", path, "default", False)
+            bump = sub.createNode("mtlxbump", "bump")
+            bump.setNamedInput("height", img, 0)
+            surface.setNamedInput("normal", bump, 0)
+        elif sub_type == "displacement":
+            if displace is not None:
+                displace.setNamedInput("displacement", image("displacement", path, "default", False), 0)
+        elif sub_type in _MTLX_PORTS:
+            port, signature, color = _MTLX_PORTS[sub_type]
+            surface.setNamedInput(port, image(sub_type, path, signature, color), 0)
+            if sub_type == "emissive":
+                surface.parm("emission").set(1.0)
+    sub.layoutChildren()
+    return sub.path()
+
+
+# ── Arnold ───────────────────────────────────────────────────────────────────
+
+def _build_arnold(lib, name: str, maps: dict) -> str:
+    builder = lib.createNode("arnold_materialbuilder", _node_name(lib, name))
+    builder.setComment("Backpack: " + name)
+    out = builder.node("OUT_material")
+    surface = builder.createNode("arnold::standard_surface", "standard_surface")
+    out.setNamedInput("surface", surface, 0)
+
+    def image(sub_type, path, color):
+        img = builder.createNode("arnold::image", "img_" + sub_type)
+        img.parm("filename").set(path)
+        if not color:
+            img.parm("color_space").set("Raw")
+        return img
+
+    for sub_type, path in _sorted(maps):
+        if sub_type == "ao":
+            continue
+        if sub_type == "albedo":
+            img = image("albedo", path, True)
+            if "ao" in maps:
+                mul = builder.createNode("arnold::multiply", "albedo_x_ao")
+                mul.setNamedInput("input1", img, 0)
+                mul.setNamedInput("input2", image("ao", maps["ao"], False), 0)
+                img = mul
+            surface.setNamedInput("base_color", img, 0)
+        elif sub_type == "normal":
+            nmap = builder.createNode("arnold::normal_map", "normal_map")
+            nmap.setNamedInput("input", image("normal", path, False), 0)
+            surface.setNamedInput("normal", nmap, 0)
+        elif sub_type == "bump":
+            if "normal" in maps:
+                continue
+            bump = builder.createNode("arnold::bump2d", "bump2d")
+            bump.setNamedInput("bump_map", image("bump", path, False), 1)   # r
+            surface.setNamedInput("normal", bump, 0)
+        elif sub_type == "displacement":
+            out.setNamedInput("displacement", image("displacement", path, False), 1)   # r
+        elif sub_type in _ARNOLD_PORTS:
+            port, color = _ARNOLD_PORTS[sub_type]
+            output = 1 if port in _ARNOLD_FLOAT else 0   # r, or rgba
+            surface.setNamedInput(port, image(sub_type, path, color), output)
+            if sub_type == "emissive":
+                surface.parm("emission").set(1.0)
+    builder.layoutChildren()
+    return builder.path()

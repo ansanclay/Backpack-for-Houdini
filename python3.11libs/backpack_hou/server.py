@@ -168,26 +168,36 @@ class BackpackServer:
         preview   = msg.get("preview", "")
         context   = msg.get("context", "obj")
         safe_name = re.sub(r"[^A-Za-z0-9_]", "_", name).strip("_") or "Material"
-        where     = " in /stage" if context == "stage" else ""
+
+        _log("Received material: %r  maps: %s" % (name, list(maps.keys())))
+
+        # Solaris: build now and answer with the result, so Backpack can say
+        # what went wrong (no active Material Library, renderer missing).
+        if context == "stage":
+            renderer = msg.get("renderer", "redshift")
+            try:
+                path = _on_main(_ops_result, "import_material_stage", name, maps, renderer)
+                _log("Material built: %r  →  %s" % (name, path))
+                _send_response(conn, {"status": "built", "node": path,
+                                      "message": "Built %s" % path})
+            except Exception as exc:
+                traceback.print_exc()
+                _send_response(conn, {"status": "error", "message": str(exc)})
+            return
 
         # Send ACK before closing the socket — Moseng Backpack is waiting
         _send_response(conn, {
             "status" : "received",
             "node"   : safe_name,
-            "message": "Building Redshift network for \"%s\"%s" % (name, where),
+            "message": "Building Redshift network for \"%s\"" % name,
         })
         try:
             conn.close()
         except OSError:
             pass
 
-        _log("Received material: %r  maps: %s" % (name, list(maps.keys())))
-
         # Defer scene modification to Houdini's main thread
-        if context == "stage":
-            _defer(_ops_call, "import_material_stage", name, maps)
-        else:
-            _defer(_build_deferred, name, maps, preview)
+        _defer(_build_deferred, name, maps, preview)
 
     def _dispatch_image(self, msg: dict, conn: socket.socket) -> None:
         """ACK immediately, then add a rsTexture node to the active builder."""
@@ -248,8 +258,9 @@ def _image_deferred(path: str, sub_type: str, name: str) -> None:
         _log("ERROR adding texture: %s" % exc)
 
 
-def _ops_call(func_name: str, *args) -> None:
-    """Run a pipeline_ops function (reloaded, so pulled code takes effect)."""
+def _ops_result(func_name: str, *args):
+    """Run a pipeline_ops function (reloaded, so pulled code takes effect)
+    and return its result; exceptions propagate."""
     import importlib
     import sys
     _reload_material_builder()
@@ -257,8 +268,13 @@ def _ops_call(func_name: str, *args) -> None:
     if mod is not None:
         importlib.reload(mod)
     from backpack_hou import pipeline_ops
+    return getattr(pipeline_ops, func_name)(*args)
+
+
+def _ops_call(func_name: str, *args) -> None:
+    """Run a pipeline_ops function, logging the result or the error."""
     try:
-        result = getattr(pipeline_ops, func_name)(*args)
+        result = _ops_result(func_name, *args)
         _log("%s → %s" % (func_name, result))
     except Exception as exc:
         traceback.print_exc()

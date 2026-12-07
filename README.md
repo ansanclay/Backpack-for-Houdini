@@ -14,7 +14,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng Backpack](htt
 
 - Listens on `localhost:29700` for incoming material payloads
 - Builds a complete **RS OpenPBR Material** network inside `/mat` — or, sent to
-  Solaris, inside a **Material Library LOP** in `/stage`
+  Solaris, a **Redshift / Karma / MaterialX / Arnold** material inside the
+  **Material Library LOP** you have active (open in the Network Editor, or
+  selected; never created for you)
 - Adds a single `rsTexture_<name>` node to the active Material Builder (for single-image sends)
 - Works with Moseng Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
@@ -131,7 +133,7 @@ The server ACKs immediately, then defers scene work to Houdini's main thread via
 | Action | Payload | Answer |
 |---|---|---|
 | `ping` | — | `status: pong`, `protocol: 2`, `hip`, `name`, `houdini`, `unsaved` |
-| `import_material` | `name`, `maps`, `context: obj \| stage` | `status: received` |
+| `import_material` | `name`, `maps`, `context: obj \| stage`, `renderer: redshift \| karma \| mtlx \| arnold` (stage) | obj: `status: received`; stage: `status: built` + `node`, or `error` |
 | `send_image` | `path`, `sub_type`, `name` | `status: received` |
 | `save_scene` | `path` (must not exist) | `status: saved`, `path` — or `status: error` |
 | `open_scene` | `path` | `status: received` |
@@ -156,8 +158,9 @@ MIT
 ### 기능
 
 - `localhost:29700`에서 머티리얼 페이로드 수신 대기
-- `/mat` 안에 **RS OpenPBR Material** 네트워크 자동 빌드 — Solaris로 보내면 `/stage`의
-  **Material Library LOP** 안에 빌드
+- `/mat` 안에 **RS OpenPBR Material** 네트워크 자동 빌드 — Solaris로 보내면 활성화된(네트워크
+  에디터에서 들어가 있거나 선택한) **Material Library LOP** 안에 **Redshift·Karma·MaterialX·Arnold**
+  머티리얼을 빌드(라이브러리는 새로 만들지 않음)
 - 단일 이미지 전송 시 활성화된 Material Builder에 `rsTexture_<이름>` 노드 추가
 - Moseng Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`

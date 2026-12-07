@@ -16,7 +16,8 @@ Payload schema (action = "import_material"):
         "ao"          : "C:/Backpack/textures/rock/rock_ao_4k.png"
     },
     "preview": "C:/Backpack/.thumbs/rock_albedo_4k.png",  // optional
-    "context": "obj"                                      // or "stage" (Solaris)
+    "context": "obj",                                     // or "stage" (Solaris)
+    "renderer": "karma"   // stage only: redshift | karma | mtlx | arnold
 }
 
 Protocol 2 adds:
@@ -33,7 +34,8 @@ import json
 HOST             = "127.0.0.1"
 PORT             = 29700
 # 2: ping answers with the open scene; save_scene, open_scene, import_cache;
-#    import_material takes "context": "stage" (Solaris material library).
+#    import_material takes "context": "stage" and "renderer": it builds in the
+#    active Material Library LOP and answers "built" (with "node") or "error".
 PROTOCOL_VERSION = 2
 
 # All recognized sub-type keys (matches backpack.constants.SUB_TYPE_PATTERNS labels)
