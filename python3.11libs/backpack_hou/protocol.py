@@ -17,7 +17,8 @@ Payload schema (action = "import_material"):
     },
     "preview": "C:/Backpack/.thumbs/rock_albedo_4k.png",  // optional
     "context": "obj",                                     // or "stage" (Solaris)
-    "renderer": "karma"   // stage only: redshift | karma | mtlx | arnold
+    "renderer": "karma",  // stage only: redshift | karma | mtlx | arnold
+    "library": "M:/BACKPACK"  // optional: paths inside it become $BACKPACK/…
 }
 
 Protocol 2 adds:

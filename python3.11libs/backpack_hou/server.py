@@ -167,6 +167,7 @@ class BackpackServer:
         maps      = msg.get("maps", {})
         preview   = msg.get("preview", "")
         context   = msg.get("context", "obj")
+        library   = msg.get("library", "")
         safe_name = re.sub(r"[^A-Za-z0-9_]", "_", name).strip("_") or "Material"
 
         _log("Received material: %r  maps: %s" % (name, list(maps.keys())))
@@ -176,7 +177,7 @@ class BackpackServer:
         if context == "stage":
             renderer = msg.get("renderer", "redshift")
             try:
-                path = _on_main(_ops_result, "import_material_stage", name, maps, renderer)
+                path = _on_main(_stage_material, name, maps, renderer, library)
                 _log("Material built: %r  →  %s" % (name, path))
                 _send_response(conn, {"status": "built", "node": path,
                                       "message": "Built %s" % path})
@@ -197,13 +198,14 @@ class BackpackServer:
             pass
 
         # Defer scene modification to Houdini's main thread
-        _defer(_build_deferred, name, maps, preview)
+        _defer(_build_deferred, name, maps, preview, library)
 
     def _dispatch_image(self, msg: dict, conn: socket.socket) -> None:
         """ACK immediately, then add a rsTexture node to the active builder."""
         path     = msg.get("path", "")
         sub_type = msg.get("sub_type", "")
         name     = msg.get("name", path)
+        library  = msg.get("library", "")
 
         _send_response(conn, {
             "status" : "received",
@@ -218,9 +220,9 @@ class BackpackServer:
 
         try:
             import hdefereval
-            hdefereval.executeDeferred(_image_deferred, path, sub_type, name)
+            hdefereval.executeDeferred(_image_deferred, path, sub_type, name, library)
         except ImportError:
-            _image_deferred(path, sub_type, name)
+            _image_deferred(path, sub_type, name, library)
 
 
 # ── Deferred callbacks (run on main thread) ───────────────────────────────────
@@ -236,10 +238,23 @@ def _reload_material_builder():
         import backpack_hou.material_builder  # noqa: F401
 
 
-def _build_deferred(name: str, maps: dict, preview: str) -> None:
+def _linker():
+    """backpack_vars, reloaded so pulled code takes effect."""
+    import importlib
+    from backpack_hou import backpack_vars
+    return importlib.reload(backpack_vars)
+
+
+def _stage_material(name: str, maps: dict, renderer: str, library: str) -> str:
+    maps = _linker().link_maps(maps, library)
+    return _ops_result("import_material_stage", name, maps, renderer)
+
+
+def _build_deferred(name: str, maps: dict, preview: str, library: str = "") -> None:
     _reload_material_builder()
     from backpack_hou.material_builder import build_rs_material
     try:
+        maps = _linker().link_maps(maps, library)
         node_path = build_rs_material(name, maps)
         _log("Material built: %r  →  %s" % (name, node_path))
     except Exception:
@@ -247,10 +262,11 @@ def _build_deferred(name: str, maps: dict, preview: str) -> None:
         _log("ERROR building material %r — see Houdini console." % name)
 
 
-def _image_deferred(path: str, sub_type: str, name: str) -> None:
+def _image_deferred(path: str, sub_type: str, name: str, library: str = "") -> None:
     _reload_material_builder()
     from backpack_hou.material_builder import add_texture_to_active_builder
     try:
+        path = _linker().link_path(path, library)
         node_path = add_texture_to_active_builder(path, sub_type)
         _log("Texture added: %r  →  %s" % (name, node_path))
     except Exception as exc:

@@ -18,6 +18,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng Backpack](htt
   **Material Library LOP** you have active (open in the Network Editor, or
   selected; never created for you)
 - Adds a single `rsTexture_<name>` node to the active Material Builder (for single-image sends)
+- Links library files through **`$BACKPACK`**: texture paths inside the Backpack library are
+  written as `$BACKPACK/…`, and `$BACKPACK` is set as a scene variable (saved with the hip file,
+  like `$JOB`) unless it already points there (e.g. from `houdini.env`)
 - Works with Moseng Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -162,6 +165,8 @@ MIT
   에디터에서 들어가 있거나 선택한) **Material Library LOP** 안에 **Redshift·Karma·MaterialX·Arnold**
   머티리얼을 빌드(라이브러리는 새로 만들지 않음)
 - 단일 이미지 전송 시 활성화된 Material Builder에 `rsTexture_<이름>` 노드 추가
+- 라이브러리 파일을 **`$BACKPACK`**으로 연결: Backpack 라이브러리 안의 텍스처 경로는 `$BACKPACK/…`로 쓰고,
+  `$BACKPACK`은 씬 변수로 설정(`$JOB`처럼 hip 파일에 저장; `houdini.env` 등에서 이미 같은 곳을 가리키면 그대로 사용)
 - Moseng Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다
