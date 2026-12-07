@@ -152,7 +152,7 @@ def build_rs_material(
 
     # ── Create vopnet ─────────────────────────────────────────────────────────
     vopnet = parent.createNode("redshift_vopnet", safe_name)
-    vopnet.setComment("Backpack: " + mat_name)
+    vopnet.setComment("Hassan: " + mat_name)
     vopnet.moveToGoodPosition()
 
     # Destroy auto-generated children but preserve any output/collect node
@@ -389,7 +389,7 @@ def _wire(dst, dst_port: str, src) -> None:
             return
     except Exception:
         pass
-    print("[Backpack] WARN: could not connect %s → %s.%s"
+    print("[Hassan] WARN: could not connect %s → %s.%s"
           % (src.name(), dst.name(), dst_port))
 
 
@@ -450,9 +450,9 @@ def _notify(msg: str) -> None:
     try:
         import hou
         hou.ui.setStatusMessage(
-            "[Backpack] " + msg,
+            "[Hassan] " + msg,
             severity=hou.severityType.Message,
         )
     except Exception:
         pass
-    print("[Backpack] " + msg)
+    print("[Hassan] " + msg)

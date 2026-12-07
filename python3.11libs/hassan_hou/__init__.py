@@ -1,16 +1,16 @@
-"""Backpack for Houdini — Redshift material network builder.
+"""Moseng's Hassan — Redshift material network builder.
 
-Receives material data from Moseng Backpack over a local TCP socket
+Receives material data from Moseng's Backpack over a local TCP socket
 and builds a complete Redshift VOP network in the current scene.
 
 Usage (Houdini shelf or 456.py):
-    import backpack_hou
-    backpack_hou.start()   # start listening
-    backpack_hou.stop()    # stop
-    backpack_hou.status()  # "running" | "stopped"
+    import hassan_hou
+    hassan_hou.start()   # start listening
+    hassan_hou.stop()    # stop
+    hassan_hou.status()  # "running" | "stopped"
 """
 
-from backpack_hou.server import get_server
+from hassan_hou.server import get_server
 
 __all__ = ["start", "stop", "status", "get_server"]
 

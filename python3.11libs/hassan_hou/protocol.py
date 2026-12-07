@@ -1,4 +1,4 @@
-"""Wire protocol shared between Moseng Backpack (sender) and Backpack for Houdini (receiver).
+"""Wire protocol shared between Moseng's Backpack (sender) and Moseng's Hassan (receiver).
 
 Message framing: 4-byte big-endian length prefix + UTF-8 JSON body.
 

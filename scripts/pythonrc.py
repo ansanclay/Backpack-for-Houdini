@@ -17,7 +17,7 @@ def _ensure_backpack_on_path():
             continue
         for lib_dir in ("python3.11libs", "python3.10libs", "python_libs"):
             candidate = os.path.join(p, lib_dir)
-            if os.path.isdir(os.path.join(candidate, "backpack_hou")):
+            if os.path.isdir(os.path.join(candidate, "hassan_hou")):
                 if candidate not in sys.path:
                     sys.path.insert(0, candidate)
                 return

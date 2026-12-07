@@ -1,4 +1,4 @@
-"""Builds otls/backpack_plant_scatter.hda (SOP "Backpack Plant Scatter").
+"""Builds otls/hassan_plant_scatter.hda (SOP "Hassan Plant Scatter").
 
     hython tools/build_plant_scatter.py
 
@@ -20,17 +20,17 @@ import shutil
 import hou
 
 TYPE = "backpack::plant_scatter"
-LABEL = "Backpack Plant Scatter"
-HDA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "otls", "backpack_plant_scatter.hda")
+LABEL = "Hassan Plant Scatter"
+HDA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "otls", "hassan_plant_scatter.hda")
 
 # Read the plant through hidden parameters so the wrangle only does ch("../x").
 PLANT = 'chs("plant")'
 
-WRANGLE = r'''// Backpack Plant Scatter: s@variant names the prototype prim.
+WRANGLE = r'''// Hassan Plant Scatter: s@variant names the prototype prim.
 string vars[] = split(chs("../variations"));
 int n = len(vars);
 if (n == 0) {
-    warning("Set Plant to a Backpack plant (/stage/<Plant>).");
+    warning("Set Plant to a Hassan plant (/stage/<Plant>).");
     return;
 }
 float seed = chf("../variation_seed");
@@ -77,13 +77,13 @@ CAMERA_CALLBACK = (
     "p is not None and n.evalParm('lod_from_camera') and p.parm('all_lods') is not None "
     "and p.parm('all_lods').set(1)")
 
-HELP = """= Backpack Plant Scatter =
+HELP = """= Hassan Plant Scatter =
 
 #type: node
 #context: sop
 #internal: backpack::plant_scatter
 
-\"\"\"Scatters points for a Backpack plant's Point Instancer.\"\"\"
+\"\"\"Scatters points for a Hassan plant's Point Instancer.\"\"\"
 
 Scatters points on the input surface like the Scatter SOP, then writes
 `s@variant` (the prototype prim name), `s@variation`, `i@variation_index`,
@@ -113,7 +113,7 @@ def _parms() -> hou.ParmTemplateGroup:
     g = hou.ParmTemplateGroup()
     plant = _p(hou.StringParmTemplate, 
         "plant", "Plant", 1, string_type=hou.stringParmType.NodeReference,
-        help="The Backpack plant subnet in /stage; its variations and LODs are read from it.")
+        help="The Hassan plant subnet in /stage; its variations and LODs are read from it.")
     plant.setTags({"opfilter": "!!LOP!!", "oprelative": "/"})
     g.append(plant)
     hidden = (
@@ -244,7 +244,7 @@ def build() -> str:
     d.addSection("Help", HELP)
     tools = d.sections().get("Tools.shelf")
     if tools is not None:
-        tools.setContents(tools.contents().replace("Digital Assets", "Backpack"))
+        tools.setContents(tools.contents().replace("Digital Assets", "Moseng's Hassan"))
     d.setIcon("SOP_scatter")
     d.save(path, node)
     geo.destroy()

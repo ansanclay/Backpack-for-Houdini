@@ -8,7 +8,7 @@ build_stage_material(name, maps, renderer)
              "arnold_mtlx" → USD MaterialX Builder (Arnold), as HtoA's tool makes it
              "arnold"   → Arnold Material Builder (standard_surface)
 
-Map keys are Backpack sub-types (albedo, ao, normal, bump, roughness,
+Map keys are Moseng's Backpack sub-types (albedo, ao, normal, bump, roughness,
 metallic, specular, emissive, opacity, translucency, displacement).
 """
 
@@ -104,7 +104,7 @@ def build_in(lib, name: str, maps: dict, renderer: str, foliage: bool = False) -
     subsurface) instead of making them transmissive."""
     check_renderer(renderer)
     if renderer == "redshift":
-        from backpack_hou.material_builder import build_rs_material
+        from hassan_hou.material_builder import build_rs_material
         return build_rs_material(name, maps, parent_path=lib.path(), foliage=foliage)
     if renderer == "arnold":
         return _build_arnold(lib, name, maps, foliage)
@@ -158,7 +158,7 @@ def _build_mtlx(lib, name: str, maps: dict, renderer: str, foliage: bool = False
         voptoolutils._setupMtlXBuilderSubnet(
             subnet_node=sub, name=node_name, mask=voptoolutils.MTLX_TAB_MASK,
             folder_label="MaterialX Builder", render_context="mtlx")
-    sub.setComment("Backpack: " + name)
+    sub.setComment("Hassan: " + name)
     surface = sub.node("mtlxstandard_surface")
     displace = sub.node("mtlxdisplacement")
 
@@ -212,7 +212,7 @@ def _build_mtlx(lib, name: str, maps: dict, renderer: str, foliage: bool = False
 
 def _build_arnold(lib, name: str, maps: dict, foliage: bool = False) -> str:
     builder = lib.createNode("arnold_materialbuilder", _node_name(lib, name))
-    builder.setComment("Backpack: " + name)
+    builder.setComment("Hassan: " + name)
     out = builder.node("OUT_material")
     surface = builder.createNode("arnold::standard_surface", "standard_surface")
     out.setNamedInput("surface", surface, 0)

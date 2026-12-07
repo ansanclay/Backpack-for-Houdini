@@ -1,4 +1,4 @@
-# Backpack for Houdini
+# Moseng's Hassan
 
 **EN** | [한국어](#한국어)
 
@@ -6,7 +6,7 @@
 
 ## English
 
-A Houdini Python plugin that receives PBR materials from **[Moseng Backpack](https://github.com/ansanclay/Moseng-Backpack)** and automatically builds Redshift material networks — similar to how Megascans Bridge works.
+A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](https://github.com/ansanclay/Moseng-Backpack)** and automatically builds Redshift material networks — similar to how Megascans Bridge works.
 
 ---
 
@@ -24,13 +24,13 @@ A Houdini Python plugin that receives PBR materials from **[Moseng Backpack](htt
 - Builds **Quixel 3D plants** in Solaris (`plants.py`): a `/stage/<Plant>` subnet with every
   variation as a prototype (`lod` parameter, billboard material on the billboard LOD), its
   materials, and a Point Instancer that picks prototypes by the point attribute `s@variant`
-- **Backpack Plant Scatter** SOP (`otls/backpack_plant_scatter.hda`, built by
+- **Hassan Plant Scatter** SOP (`otls/hassan_plant_scatter.hda`, built by
   `hython tools/build_plant_scatter.py` in Houdini 20.5): a Scatter that writes `s@variant`,
   `s@variation`, `i@lod`, `p@orient`, `f@pscale` for a plant's instancer. Variations are picked
   at random, by noise, or by a painted 0..1 point attribute. **Set LOD From Camera** (Solaris or
   object camera) gives LOD Min near the camera and LOD Max (the plant's last LOD) at Far; it turns
   on the plant's **Load Every LOD**, which makes one prototype per variation and LOD (`Var3_LOD2`)
-- Works with Moseng Backpack's **Project Browser** (protocol 2): tells Backpack
+- Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
   Solaris `/stage` (Reference LOP for USD / Alembic / bgeo, Volume LOP for VDB,
@@ -68,20 +68,20 @@ OpenPBR.outColor ─────────────────────
 
 1. Clone this repository:
    ```bash
-   git clone https://github.com/ansanclay/Backpack-for-Houdini.git
+   git clone https://github.com/ansanclay/Backpack-for-Houdini.git Moseng_Hassan
    ```
 
 2. Create a Houdini package file.  
-   Path: `~/houdini{VERSION}/packages/BackpackHou.json`
+   Path: `~/houdini{VERSION}/packages/MosengsHassan.json`
 
    ```json
    {
-       "path": "C:/path/to/Backpack-for-Houdini"
+       "path": "C:/path/to/Moseng_Hassan"
    }
    ```
    Replace the path with where you cloned the repo.
 
-3. Restart Houdini — the **Backpack** shelf tab will appear automatically.
+3. Restart Houdini — the **Moseng's Hassan** shelf tab will appear automatically.
 
 ---
 
@@ -89,10 +89,10 @@ OpenPBR.outColor ─────────────────────
 
 | Tool | Description |
 |------|-------------|
-| **Start Backpack** | Start the TCP server (port 29700) |
-| **Stop Backpack** | Stop the server |
-| **Reload Backpack** | Reload all modules after `git pull` — no restart needed |
-| **Backpack Status** | Show current server status |
+| **Start Hassan** | Start the TCP server (port 29700) |
+| **Stop Hassan** | Stop the server |
+| **Reload Hassan** | Reload all modules after `git pull` — no restart needed |
+| **Hassan Status** | Show current server status |
 | **Build from Clipboard** | Paste a JSON payload and build a material manually |
 | **RS Node Diag** | List all available Redshift VOP node types — useful for debugging |
 
@@ -101,26 +101,26 @@ OpenPBR.outColor ─────────────────────
 ### Updating
 
 ```bash
-cd /path/to/Backpack-for-Houdini
+cd /path/to/Moseng_Hassan
 git pull
 ```
 
-Then click **Reload Backpack** on the shelf. No Houdini restart required.
+Then click **Reload Hassan** on the shelf. No Houdini restart required.
 
 ---
 
 ### Project Structure
 
 ```
-Backpack-for-Houdini/
+Moseng_Hassan/
   package.json                        # Houdini package manifest
   scripts/
     456.py                            # Auto-start server on scene load
     pythonrc.py                       # Module path setup at Python init
   toolbar/
-    BackpackHou.shelf                 # Shelf tool definitions
+    Hassan.shelf                 # Shelf tool definitions
   python3.11libs/
-    backpack_hou/
+    hassan_hou/
       __init__.py                     # start() / stop() / status()
       server.py                       # TCP server (daemon thread)
       material_builder.py             # Redshift network builder
@@ -140,7 +140,7 @@ Communication uses the same length-prefixed JSON protocol as Megascans Bridge:
 
 Port: `29700`  
 The server ACKs immediately, then defers scene work to Houdini's main thread via `hdefereval`.
-`ping` and `save_scene` wait for the main thread instead, because Backpack needs their answer.
+`ping` and `save_scene` wait for the main thread instead, because Moseng's Backpack needs their answer.
 
 | Action | Payload | Answer |
 |---|---|---|
@@ -164,7 +164,7 @@ MIT
 
 ## 한국어
 
-**[Moseng Backpack](https://github.com/ansanclay/Moseng-Backpack)**으로부터 PBR 머티리얼을 수신하여 Redshift 머티리얼 네트워크를 자동으로 빌드하는 Houdini Python 플러그인입니다. Megascans Bridge와 유사한 방식으로 동작합니다.
+**[Moseng's Backpack](https://github.com/ansanclay/Moseng-Backpack)**으로부터 PBR 머티리얼을 수신하여 Redshift 머티리얼 네트워크를 자동으로 빌드하는 Houdini Python 플러그인입니다. Megascans Bridge와 유사한 방식으로 동작합니다.
 
 ---
 
@@ -179,12 +179,12 @@ MIT
   `$BACKPACK`은 씬 변수로 설정(`$JOB`처럼 hip 파일에 저장; `houdini.env` 등에서 이미 같은 곳을 가리키면 그대로 사용)
 - **Quixel 3D 식물**을 Solaris에 빌드(`plants.py`): 모든 Var를 프로토타입으로 담은 `/stage/<식물>` 서브넷(`lod`
   파라미터, 빌보드 LOD는 빌보드 머티리얼), 머티리얼, 포인트 속성 `s@variant`로 고르는 Point Instancer
-- **Backpack Plant Scatter** SOP(`otls/backpack_plant_scatter.hda`, Houdini 20.5에서
+- **Hassan Plant Scatter** SOP(`otls/hassan_plant_scatter.hda`, Houdini 20.5에서
   `hython tools/build_plant_scatter.py`로 빌드): 식물 인스턴서용 `s@variant`, `s@variation`, `i@lod`,
   `p@orient`, `f@pscale`을 쓰는 Scatter. 바리에이션은 랜덤·노이즈·페인트한 0..1 포인트 속성으로 지정.
   **Set LOD From Camera**(Solaris 또는 오브젝트 카메라)는 카메라 가까이 LOD Min, Far에서 LOD Max(식물의
   마지막 LOD)를 주고, 식물의 **Load Every LOD**(Var·LOD마다 프로토타입, `Var3_LOD2`)를 켭니다
-- Moseng Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
+- Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다
 
@@ -220,19 +220,19 @@ OpenPBR.outColor ─────────────────────
 
 1. 저장소 클론:
    ```bash
-   git clone https://github.com/ansanclay/Backpack-for-Houdini.git
+   git clone https://github.com/ansanclay/Backpack-for-Houdini.git Moseng_Hassan
    ```
 
 2. Houdini 패키지 파일 생성.  
-   경로: `~/houdini{버전}/packages/BackpackHou.json`
+   경로: `~/houdini{버전}/packages/MosengsHassan.json`
 
    ```json
    {
-       "path": "C:/클론한/경로/Backpack-for-Houdini"
+       "path": "C:/클론한/경로/Moseng_Hassan"
    }
    ```
 
-3. Houdini 재시작 — **Backpack** 셸프 탭이 자동으로 나타납니다.
+3. Houdini 재시작 — **Moseng's Hassan** 셸프 탭이 자동으로 나타납니다.
 
 ---
 
@@ -240,10 +240,10 @@ OpenPBR.outColor ─────────────────────
 
 | 도구 | 설명 |
 |------|------|
-| **Start Backpack** | TCP 서버 시작 (포트 29700) |
-| **Stop Backpack** | 서버 중지 |
-| **Reload Backpack** | `git pull` 후 모듈 리로드 — Houdini 재시작 불필요 |
-| **Backpack Status** | 현재 서버 상태 표시 |
+| **Start Hassan** | TCP 서버 시작 (포트 29700) |
+| **Stop Hassan** | 서버 중지 |
+| **Reload Hassan** | `git pull` 후 모듈 리로드 — Houdini 재시작 불필요 |
+| **Hassan Status** | 현재 서버 상태 표시 |
 | **Build from Clipboard** | JSON 페이로드를 붙여넣어 수동으로 머티리얼 빌드 |
 | **RS Node Diag** | 사용 가능한 Redshift VOP 노드 타입 목록 표시 — 디버깅에 유용 |
 
@@ -252,11 +252,11 @@ OpenPBR.outColor ─────────────────────
 ### 업데이트
 
 ```bash
-cd /path/to/Backpack-for-Houdini
+cd /path/to/Moseng_Hassan
 git pull
 ```
 
-이후 셸프에서 **Reload Backpack**을 클릭하세요. Houdini 재시작이 필요 없습니다.
+이후 셸프에서 **Reload Hassan**을 클릭하세요. Houdini 재시작이 필요 없습니다.
 
 ---
 

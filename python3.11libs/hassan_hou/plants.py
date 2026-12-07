@@ -20,8 +20,8 @@ import_plant(msg) builds, after the /stage display node:
                                   prototypes /<Plant>/protos/*, picked by the
                                   point attribute s@variant ("Var3" or
                                   "Var3_LOD2"); its internal SOP is a grid
-                                  (replace it with your surface) → Backpack
-                                  Plant Scatter (otls/backpack_plant_scatter.hda).
+                                  (replace it with your surface) → Hassan
+                                  Plant Scatter (otls/hassan_plant_scatter.hda).
 
 msg keys: name, lod, max_lod, billboard_lod (or None), variations
 [{name, template ("…/Var1_LOD{lod}.fbx"), lods}], maps, billboard,
@@ -32,14 +32,14 @@ import os
 
 import hou
 
-from backpack_hou import stage_materials
-from backpack_hou.pipeline_ops import _unique, add_to_stage, safe_name
+from hassan_hou import stage_materials
+from hassan_hou.pipeline_ops import _unique, add_to_stage, safe_name
 
 # Quixel FBX files are in centimetres.
 FBX_SCALE = 0.01
 
 SCATTER_TYPE = "backpack::plant_scatter"
-SCATTER_HDA = os.path.join(os.path.dirname(__file__), "..", "..", "otls", "backpack_plant_scatter.hda")
+SCATTER_HDA = os.path.join(os.path.dirname(__file__), "..", "..", "otls", "hassan_plant_scatter.hda")
 
 
 def import_plant(msg: dict) -> str:
@@ -64,7 +64,7 @@ def import_plant(msg: dict) -> str:
 
 
 def _build(stage, sub, name, root, msg, renderer, variations, max_lod, billboard_lod, billboard) -> str:
-    sub.setComment("Backpack: Quixel plant, %d variations" % len(variations))
+    sub.setComment("Hassan: Quixel plant, %d variations" % len(variations))
     _add_parms(sub, max_lod, billboard_lod, [v["name"] for v in variations])
     sub.parm("lod").set(min(int(msg.get("lod", 0)), max_lod))
 
@@ -110,12 +110,12 @@ def _add_parms(sub, max_lod: int, billboard_lod, var_names: list) -> None:
         "billboard_lod", "Billboard LOD", 1,
         default_value=(billboard_lod if billboard_lod is not None else -1,),
         help="The LOD that is a billboard and uses the billboard material (-1: none).")
-    # Read by Backpack Plant Scatter.
+    # Read by Hassan Plant Scatter.
     top = hou.IntParmTemplate("max_lod", "Max LOD", 1, default_value=(max_lod,))
     top.hide(True)
     names = hou.StringParmTemplate("variations", "Variations", 1, default_value=(" ".join(var_names),))
     names.hide(True)
-    folder = hou.FolderParmTemplate("backpack", "Backpack Plant", (lod, all_lods, board, top, names))
+    folder = hou.FolderParmTemplate("backpack", "Hassan Plant", (lod, all_lods, board, top, names))
     group.append(folder)
     sub.setParmTemplateGroup(group)
 
@@ -186,7 +186,7 @@ def _variation(net, plant: str, var: dict, index: int, top: int):
 
 
 def _scatter_type() -> str:
-    """The Backpack Plant Scatter SOP, installed from the plugin's otls/
+    """The Hassan Plant Scatter SOP, installed from the plugin's otls/
     when Houdini has not loaded the package's HDAs."""
     if hou.nodeType(hou.sopNodeTypeCategory(), SCATTER_TYPE) is None:
         hou.hda.installFile(os.path.normpath(SCATTER_HDA))

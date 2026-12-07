@@ -1,10 +1,10 @@
-"""TCP server — listens for requests from Moseng Backpack.
+"""TCP server — listens for requests from Moseng's Backpack.
 
 Runs in a daemon background thread so it never blocks Houdini's main loop.
 Scene work always happens on the main thread: requests that only change the
 scene (materials, textures, cache imports, opening a scene) are ACKed at
 once and deferred with hdefereval.executeDeferred(); requests whose answer
-Backpack needs (ping with the open scene, saving a version) wait for the
+Moseng's Backpack needs (ping with the open scene, saving a version) wait for the
 main thread with hdefereval.executeInMainThreadWithResult().
 
 Actions (protocol 2): ping, import_material (context "obj" | "stage"),
@@ -17,23 +17,23 @@ import socket
 import threading
 import traceback
 
-from backpack_hou.protocol import HOST, PORT, PROTOCOL_VERSION, recv_message
+from hassan_hou.protocol import HOST, PORT, PROTOCOL_VERSION, recv_message
 
 # ── Singleton ─────────────────────────────────────────────────────────────────
 
-_SERVER: "BackpackServer | None" = None
+_SERVER: "HassanServer | None" = None
 
 
-def get_server() -> "BackpackServer":
+def get_server() -> "HassanServer":
     global _SERVER
     if _SERVER is None:
-        _SERVER = BackpackServer()
+        _SERVER = HassanServer()
     return _SERVER
 
 
 # ── Server class ──────────────────────────────────────────────────────────────
 
-class BackpackServer:
+class HassanServer:
     """Thread-safe TCP server — one instance per Houdini session."""
 
     def __init__(self, host: str = HOST, port: int = PORT):
@@ -62,11 +62,11 @@ class BackpackServer:
         self._running = True
         self._thread  = threading.Thread(
             target=self._accept_loop,
-            name="BackpackHouServer",
+            name="HassanServer",
             daemon=True,
         )
         self._thread.start()
-        _log("Listening on %s:%d — ready to receive from Moseng Backpack." % (
+        _log("Listening on %s:%d — ready to receive from Moseng's Backpack." % (
             self._host, self._port))
 
     def stop(self) -> None:
@@ -128,7 +128,7 @@ class BackpackServer:
             elif action == "ping":
                 reply = {"status": "pong", "protocol": PROTOCOL_VERSION}
                 try:
-                    from backpack_hou import pipeline_ops
+                    from hassan_hou import pipeline_ops
                     reply.update(_on_main(pipeline_ops.session_info))
                 except Exception as exc:
                     reply["error"] = str(exc)
@@ -137,7 +137,7 @@ class BackpackServer:
             elif action == "save_scene":
                 path = msg.get("path", "")
                 try:
-                    from backpack_hou import pipeline_ops
+                    from hassan_hou import pipeline_ops
                     saved = _on_main(pipeline_ops.save_scene, path)
                     _log("Saved %s" % saved)
                     _send_response(conn, {"status": "saved", "path": saved})
@@ -181,7 +181,7 @@ class BackpackServer:
 
         _log("Received material: %r  maps: %s" % (name, list(maps.keys())))
 
-        # Solaris: build now and answer with the result, so Backpack can say
+        # Solaris: build now and answer with the result, so Moseng's Backpack can say
         # what went wrong (no active Material Library, renderer missing).
         if context == "stage":
             renderer = msg.get("renderer", "redshift")
@@ -195,7 +195,7 @@ class BackpackServer:
                 _send_response(conn, {"status": "error", "message": str(exc)})
             return
 
-        # Send ACK before closing the socket — Moseng Backpack is waiting
+        # Send ACK before closing the socket — Moseng's Backpack is waiting
         _send_response(conn, {
             "status" : "received",
             "node"   : safe_name,
@@ -240,17 +240,17 @@ def _reload_material_builder():
     """Always reload material_builder so pulled code takes effect immediately."""
     import importlib
     import sys
-    mod_name = "backpack_hou.material_builder"
+    mod_name = "hassan_hou.material_builder"
     if mod_name in sys.modules:
         importlib.reload(sys.modules[mod_name])
     else:
-        import backpack_hou.material_builder  # noqa: F401
+        import hassan_hou.material_builder  # noqa: F401
 
 
 def _linker():
     """backpack_vars, reloaded so pulled code takes effect."""
     import importlib
-    from backpack_hou import backpack_vars
+    from hassan_hou import backpack_vars
     return importlib.reload(backpack_vars)
 
 
@@ -262,7 +262,7 @@ def _stage_material(name: str, maps: dict, renderer: str, library: str) -> str:
 def _plant(msg: dict) -> str:
     """A Quixel 3D plant in /stage (plants.py, reloaded)."""
     import importlib
-    from backpack_hou import pipeline_ops, plants, stage_materials
+    from hassan_hou import pipeline_ops, plants, stage_materials
     _reload_material_builder()
     for mod in (pipeline_ops, stage_materials, plants):
         importlib.reload(mod)
@@ -278,7 +278,7 @@ def _plant(msg: dict) -> str:
 
 def _build_deferred(name: str, maps: dict, preview: str, library: str = "") -> None:
     _reload_material_builder()
-    from backpack_hou.material_builder import build_rs_material
+    from hassan_hou.material_builder import build_rs_material
     try:
         maps = _linker().link_maps(maps, library)
         node_path = build_rs_material(name, maps)
@@ -290,7 +290,7 @@ def _build_deferred(name: str, maps: dict, preview: str, library: str = "") -> N
 
 def _image_deferred(path: str, sub_type: str, name: str, library: str = "") -> None:
     _reload_material_builder()
-    from backpack_hou.material_builder import add_texture_to_active_builder
+    from hassan_hou.material_builder import add_texture_to_active_builder
     try:
         path = _linker().link_path(path, library)
         node_path = add_texture_to_active_builder(path, sub_type)
@@ -306,10 +306,10 @@ def _ops_result(func_name: str, *args):
     import importlib
     import sys
     _reload_material_builder()
-    mod = sys.modules.get("backpack_hou.pipeline_ops")
+    mod = sys.modules.get("hassan_hou.pipeline_ops")
     if mod is not None:
         importlib.reload(mod)
-    from backpack_hou import pipeline_ops
+    from hassan_hou import pipeline_ops
     return getattr(pipeline_ops, func_name)(*args)
 
 
@@ -361,9 +361,9 @@ def _send_response(conn: socket.socket, payload: dict) -> None:
 
 
 def _log(msg: str) -> None:
-    print("[Backpack] " + msg)
+    print("[Hassan] " + msg)
     try:
         import hou
-        hou.ui.setStatusMessage("[Backpack] " + msg)
+        hou.ui.setStatusMessage("[Hassan] " + msg)
     except Exception:
         pass

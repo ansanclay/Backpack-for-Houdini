@@ -1,6 +1,6 @@
 """$BACKPACK: files from the Backpack library are linked through a variable.
 
-Backpack sends the library root with each material / texture ("library").
+Moseng's Backpack sends the library root with each material / texture ("library").
 link() makes $BACKPACK point at it — as a scene variable (`set -g`, saved
 with the hip file like $JOB), unless $BACKPACK already expands to that
 folder (e.g. set in houdini.env) — and rewrites paths inside the library

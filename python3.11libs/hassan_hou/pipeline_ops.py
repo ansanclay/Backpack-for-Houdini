@@ -1,4 +1,4 @@
-"""Scene and cache operations for Moseng Backpack's pipeline (protocol 2).
+"""Scene and cache operations for Moseng's Backpack's pipeline (protocol 2).
 
 Everything here runs on Houdini's main thread (the server defers to it).
 
@@ -136,7 +136,7 @@ def import_cache(path: str, name: str, kind: str = "", context: str = "obj") -> 
 def import_material_stage(name: str, maps: dict, renderer: str = "redshift") -> str:
     """Build the material for `renderer` in the active Material Library LOP."""
     import importlib
-    from backpack_hou import stage_materials
+    from hassan_hou import stage_materials
 
     importlib.reload(stage_materials)
     return stage_materials.build_stage_material(name, maps, renderer)
