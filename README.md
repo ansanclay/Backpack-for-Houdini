@@ -24,10 +24,12 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
 - Builds **Quixel 3D plants** in Solaris (`plants.py`): a `/stage/<Plant>` subnet with every
   variation as a prototype (`lod` parameter, billboard material on the billboard LOD), its
   materials, and a Point Instancer that picks prototypes by the point attribute `s@variant`
-- **Hassan Plant Scatter** SOP (`otls/hassan_plant_scatter.hda`, built by
-  `hython tools/build_plant_scatter.py` in Houdini 20.5): a Scatter that writes `s@variant`,
+- **Hassan Scatter** SOP (`otls/hassan_scatter.hda`, built by
+  `hython tools/build_hassan_scatter.py` in Houdini 20.5): a Scatter that writes `s@variant`,
   `s@variation`, `i@lod`, `p@orient`, `f@pscale` for a plant's instancer. Variations are picked
-  at random, by noise, or by a painted 0..1 point attribute. **Set LOD From Camera** (Solaris or
+  at random, by noise, or by a painted 0..1 point attribute. Orientation: up = world Y,
+  the object's normal or a set normal, random rotation with its own seed, and a wind lean
+  (direction, angle, noise variation). pscale = Scale × fit(rand ^ Power, Min, Max). **Set LOD From Camera** (Solaris or
   object camera) gives LOD Min near the camera and LOD Max (the plant's last LOD) at Far; it turns
   on the plant's **Load Every LOD**, which makes one prototype per variation and LOD (`Var3_LOD2`)
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
@@ -179,9 +181,11 @@ MIT
   `$BACKPACK`은 씬 변수로 설정(`$JOB`처럼 hip 파일에 저장; `houdini.env` 등에서 이미 같은 곳을 가리키면 그대로 사용)
 - **Quixel 3D 식물**을 Solaris에 빌드(`plants.py`): 모든 Var를 프로토타입으로 담은 `/stage/<식물>` 서브넷(`lod`
   파라미터, 빌보드 LOD는 빌보드 머티리얼), 머티리얼, 포인트 속성 `s@variant`로 고르는 Point Instancer
-- **Hassan Plant Scatter** SOP(`otls/hassan_plant_scatter.hda`, Houdini 20.5에서
-  `hython tools/build_plant_scatter.py`로 빌드): 식물 인스턴서용 `s@variant`, `s@variation`, `i@lod`,
+- **Hassan Scatter** SOP(`otls/hassan_scatter.hda`, Houdini 20.5에서
+  `hython tools/build_hassan_scatter.py`로 빌드): 식물 인스턴서용 `s@variant`, `s@variation`, `i@lod`,
   `p@orient`, `f@pscale`을 쓰는 Scatter. 바리에이션은 랜덤·노이즈·페인트한 0..1 포인트 속성으로 지정.
+  방향: 위쪽 축(월드 Y / 오브젝트 노멀 따라가기 / 노멀 지정), 회전 시드가 따로 있는 랜덤 회전, 바람 기울기
+  (방향·각도·노이즈 변화). pscale = Scale × fit(rand ^ Power, Min, Max).
   **Set LOD From Camera**(Solaris 또는 오브젝트 카메라)는 카메라 가까이 LOD Min, Far에서 LOD Max(식물의
   마지막 LOD)를 주고, 식물의 **Load Every LOD**(Var·LOD마다 프로토타입, `Var3_LOD2`)를 켭니다
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로

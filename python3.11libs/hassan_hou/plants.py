@@ -21,7 +21,7 @@ import_plant(msg) builds, after the /stage display node:
                                   point attribute s@variant ("Var3" or
                                   "Var3_LOD2"); its internal SOP is a grid
                                   (replace it with your surface) → Hassan
-                                  Plant Scatter (otls/hassan_plant_scatter.hda).
+                                  Scatter (otls/hassan_scatter.hda).
 
 msg keys: name, lod, max_lod, billboard_lod (or None), variations
 [{name, template ("…/Var1_LOD{lod}.fbx"), lods}], maps, billboard,
@@ -39,7 +39,7 @@ from hassan_hou.pipeline_ops import _unique, add_to_stage, safe_name
 FBX_SCALE = 0.01
 
 SCATTER_TYPE = "backpack::plant_scatter"
-SCATTER_HDA = os.path.join(os.path.dirname(__file__), "..", "..", "otls", "hassan_plant_scatter.hda")
+SCATTER_HDA = os.path.join(os.path.dirname(__file__), "..", "..", "otls", "hassan_scatter.hda")
 
 
 def import_plant(msg: dict) -> str:
@@ -110,7 +110,7 @@ def _add_parms(sub, max_lod: int, billboard_lod, var_names: list) -> None:
         "billboard_lod", "Billboard LOD", 1,
         default_value=(billboard_lod if billboard_lod is not None else -1,),
         help="The LOD that is a billboard and uses the billboard material (-1: none).")
-    # Read by Hassan Plant Scatter.
+    # Read by Hassan Scatter.
     top = hou.IntParmTemplate("max_lod", "Max LOD", 1, default_value=(max_lod,))
     top.hide(True)
     names = hou.StringParmTemplate("variations", "Variations", 1, default_value=(" ".join(var_names),))
@@ -186,7 +186,7 @@ def _variation(net, plant: str, var: dict, index: int, top: int):
 
 
 def _scatter_type() -> str:
-    """The Hassan Plant Scatter SOP, installed from the plugin's otls/
+    """The Hassan Scatter SOP, installed from the plugin's otls/
     when Houdini has not loaded the package's HDAs."""
     if hou.nodeType(hou.sopNodeTypeCategory(), SCATTER_TYPE) is None:
         hou.hda.installFile(os.path.normpath(SCATTER_HDA))
@@ -206,7 +206,7 @@ def _instancer(stage, sub, name: str, root: str):
     grid = inst.createNode("grid", "replace_with_your_surface")
     grid.parm("sizex").set(10)
     grid.parm("sizey").set(10)
-    scatter = inst.createNode(_scatter_type(), "plant_scatter")
+    scatter = inst.createNode(_scatter_type(), "hassan_scatter")
     scatter.parm("plant").set(sub.path())
     scatter.parm("npts").set(100)
     scatter.setInput(0, grid)

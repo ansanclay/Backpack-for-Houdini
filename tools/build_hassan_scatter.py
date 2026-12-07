@@ -1,6 +1,6 @@
-"""Builds otls/hassan_plant_scatter.hda (SOP "Hassan Plant Scatter").
+"""Builds otls/hassan_scatter.hda (SOP "Hassan Scatter").
 
-    hython tools/build_plant_scatter.py
+    hython tools/build_hassan_scatter.py
 
 Run it with the oldest Houdini the plugin supports (20.5) so every newer
 version can load the asset. The asset is a Scatter followed by one
@@ -11,7 +11,9 @@ wrangle that writes the attributes the plant's Point Instancer reads:
     s@variation        "Var3"
     i@variation_index  index into the plant's variations
     i@lod              the LOD (fixed, or by distance to a camera)
-    p@orient, f@pscale
+    p@orient           up (world, the surface normal or a set vector),
+                       random rotation around it, then the wind lean
+    f@pscale           Scale * fit(rand ^ Power, Scale Min, Scale Max)
 """
 
 import os
@@ -20,13 +22,13 @@ import shutil
 import hou
 
 TYPE = "backpack::plant_scatter"
-LABEL = "Hassan Plant Scatter"
-HDA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "otls", "hassan_plant_scatter.hda")
+LABEL = "Hassan Scatter"
+HDA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "otls", "hassan_scatter.hda")
 
 # Read the plant through hidden parameters so the wrangle only does ch("../x").
 PLANT = 'chs("plant")'
 
-WRANGLE = r'''// Hassan Plant Scatter: s@variant names the prototype prim.
+WRANGLE = r'''// Hassan Scatter: s@variant names the prototype prim.
 string vars[] = split(chs("../variations"));
 int n = len(vars);
 if (n == 0) {
@@ -62,13 +64,34 @@ if (chi("../lod_from_camera")) {
 i@lod = clamp(lod, 0, chi("../plant_max_lod"));
 s@variant = chi("../all_lods") ? sprintf("%s_LOD%d", vars[idx], i@lod) : vars[idx];
 
-vector4 q = quaternion(chi("../random_yaw") ? rand(set(@ptnum, seed, 7.31)) * 2 * PI : 0, {0, 1, 0});
-if (chi("../align_normal") && haspointattrib(0, "N")) {
-    vector nrm = point(0, "N", @ptnum);
-    q = qmultiply(dihedral({0, 1, 0}, normalize(nrm)), q);
+// Orientation: up axis, random rotation around it, wind lean.
+vector up = {0, 1, 0};
+int up_mode = chi("../up_mode");
+if (up_mode == 1) {
+    // The input surface (input 2) at the point's source position.
+    int sp = i@sourceprim;
+    vector uvw = v@sourceprimuv;
+    up = haspointattrib(1, "N") || hasvertexattrib(1, "N")
+        ? primuv(1, "N", sp, uvw) : prim_normal(1, sp, uvw);
+} else if (up_mode == 2) {
+    up = chv("../up_vector");
+}
+up = length(up) > 1e-6 ? normalize(up) : {0, 1, 0};
+float yaw = chi("../random_yaw") ? rand(set(@ptnum, chf("../rot_seed"), 7.31)) * 2 * PI : 0;
+vector4 q = qmultiply(dihedral({0, 1, 0}, up), quaternion(yaw, {0, 1, 0}));
+if (chi("../wind")) {
+    // Lean from the up axis toward the wind, varied by noise.
+    vector axis = cross(up, normalize(chv("../wind_dir")));
+    if (length(axis) > 1e-6) {
+        float nz = fit(noise(@P * chf("../wind_freq") + chf("../wind_seed")), 0.3, 0.7, -1, 1);
+        float angle = chf("../wind_angle") * (1 + chf("../wind_variation") * nz);
+        q = qmultiply(quaternion(radians(angle), normalize(axis)), q);
+    }
 }
 p@orient = q;
-f@pscale = fit01(rand(set(@ptnum, seed, 3.17)), chf("../scale_min"), chf("../scale_max"));
+
+float sr = pow(rand(set(@ptnum, chf("../scale_seed"), 3.17)), chf("../scale_power"));
+f@pscale = chf("../scale") * fit01(sr, chf("../scale_min"), chf("../scale_max"));
 '''
 
 # Turning on LOD From Camera needs one prototype per LOD on the plant.
@@ -77,7 +100,7 @@ CAMERA_CALLBACK = (
     "p is not None and n.evalParm('lod_from_camera') and p.parm('all_lods') is not None "
     "and p.parm('all_lods').set(1)")
 
-HELP = """= Hassan Plant Scatter =
+HELP = """= Hassan Scatter =
 
 #type: node
 #context: sop
@@ -92,6 +115,13 @@ Scatters points on the input surface like the Scatter SOP, then writes
 Variations come from the plant (/stage/<Plant>), picked at random, by
 noise, or by a painted point attribute (0..1 maps to the first..last
 variation; paint it with Attribute Paint before this node).
+
+Orientation: __Up__ is world Y, the input's normal (__Follow Object's
+Normal__, uses N when the surface has it) or a __Set Normal__ vector; each
+instance turns randomly around it (__Rotation Seed__) and leans toward the
+__Wind__ direction by Angle, varied by noise. Scale: pscale =
+Scale * fit(rand ^ Power, Scale Min, Scale Max); Power above 1 makes more
+small instances.
 
 With __LOD From Camera__ on, instances near the camera get LOD Min and
 instances at Far get LOD Max. This turns on __Load Every LOD__ on the
@@ -164,14 +194,43 @@ def _parms() -> hou.ParmTemplateGroup:
                               help="Mixes random choices into the noise or attribute."),
     ), folder_type=hou.folderType.Tabs)
 
-    transform = hou.FolderParmTemplate("transform_folder", "Transform", (
+    orient = hou.FolderParmTemplate("orient_folder", "Orientation", (
+        _p(hou.MenuParmTemplate, "up_mode", "Up", ("world", "surface", "set"),
+           ("World Up (Y)", "Follow Object's Normal", "Set Normal"), default_value=0,
+           help="The axis instances stand on."),
+        _p(hou.FloatParmTemplate, "up_vector", "Normal", 3, default_value=(0, 1, 0),
+           hide_when="{ up_mode != set }"),
         _p(hou.ToggleParmTemplate, "random_yaw", "Random Rotation", default_value=True,
-                               help="Random rotation around the up axis."),
-        _p(hou.ToggleParmTemplate, "align_normal", "Align to Normal", default_value=False,
-                               help="Tilt instances to the surface normal N."),
+           help="Random rotation around the up axis."),
+        _p(hou.FloatParmTemplate, "rot_seed", "Rotation Seed", 1, default_value=(0,), max=100,
+           disable_when="{ random_yaw == 0 }"),
+    ), folder_type=hou.folderType.Simple)
+    wind = hou.FolderParmTemplate("wind_folder", "Wind", (
+        _p(hou.ToggleParmTemplate, "wind", "Wind", default_value=False,
+           help="Lean instances toward a direction."),
+        _p(hou.FloatParmTemplate, "wind_dir", "Direction", 3, default_value=(1, 0, 0),
+           disable_when="{ wind == 0 }"),
+        _p(hou.FloatParmTemplate, "wind_angle", "Angle", 1, default_value=(10,), max=90,
+           disable_when="{ wind == 0 }", help="Lean in degrees."),
+        _p(hou.FloatParmTemplate, "wind_variation", "Variation", 1, default_value=(0.5,), min=0, max=1,
+           disable_when="{ wind == 0 }", help="How much noise changes the angle (0 = the same everywhere)."),
+        _p(hou.FloatParmTemplate, "wind_freq", "Noise Frequency", 1, default_value=(0.3,), max=5,
+           disable_when="{ wind == 0 }"),
+        _p(hou.FloatParmTemplate, "wind_seed", "Noise Seed", 1, default_value=(0,), max=100,
+           disable_when="{ wind == 0 }"),
+    ), folder_type=hou.folderType.Simple)
+    scale = hou.FolderParmTemplate("scale_folder", "Scale (pscale)", (
+        _p(hou.FloatParmTemplate, "scale", "Scale", 1, default_value=(1,), min=0, max=10,
+           help="Multiplies every pscale."),
         _p(hou.FloatParmTemplate, "scale_min", "Scale Min", 1, default_value=(0.8,), max=2),
         _p(hou.FloatParmTemplate, "scale_max", "Scale Max", 1, default_value=(1.2,), max=2),
-    ), folder_type=hou.folderType.Tabs)
+        _p(hou.FloatParmTemplate, "scale_power", "Power", 1, default_value=(1,), min=0.01, max=5,
+           min_is_strict=True,
+           help="Shapes the random spread: above 1 more instances near Scale Min, below 1 near Scale Max."),
+        _p(hou.FloatParmTemplate, "scale_seed", "Scale Seed", 1, default_value=(0,), max=100),
+    ), folder_type=hou.folderType.Simple)
+    transform = hou.FolderParmTemplate("transform_folder", "Transform", (orient, wind, scale),
+                                       folder_type=hou.folderType.Tabs)
 
     lod = hou.FolderParmTemplate("lod_folder", "LOD", (
         _p(hou.IntParmTemplate, "lod", "LOD", 1, default_expression=('ch(%s + "/lod")' % PLANT,),
@@ -223,18 +282,26 @@ def build() -> str:
     if os.path.exists(path):
         hou.hda.uninstallFile(path)
         os.remove(path)
-    geo = hou.node("/obj").createNode("geo", "build_plant_scatter")
-    sub = geo.createNode("subnet", "plant_scatter")
+    geo = hou.node("/obj").createNode("geo", "build_hassan_scatter")
+    sub = geo.createNode("subnet", "hassan_scatter")
+    surface = sub.indirectInputs()[0]
     scatter = sub.createNode("scatter", "scatter")
-    scatter.setInput(0, sub.indirectInputs()[0])
+    scatter.setInput(0, surface)
     for parm in ("npts", "seed", "usedensityattrib", "relaxpoints", "relaxiterations"):
         scatter.parm(parm).setExpression('ch("../%s")' % parm)
     scatter.parm("densityattrib").set('`chs("../densityattrib")`')
+    # Where each point came from, for Follow Object's Normal.
+    scatter.parm("useprimnumattrib").set(1)
+    scatter.parm("useprimuvwattrib").set(1)
     wrangle = sub.createNode("attribwrangle", "variants")
     wrangle.parm("snippet").set(WRANGLE)
     wrangle.setInput(0, scatter)
+    wrangle.setInput(1, surface)
+    clean = sub.createNode("attribdelete", "clean")
+    clean.parm("ptdel").set("sourceprim sourceprimuv")
+    clean.setInput(0, wrangle)
     out = sub.createNode("output", "output0")
-    out.setInput(0, wrangle)
+    out.setInput(0, clean)
     sub.layoutChildren()
 
     node = sub.createDigitalAsset(name=TYPE, hda_file_name=path, description=LABEL,
