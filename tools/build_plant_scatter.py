@@ -1,0 +1,256 @@
+"""Builds otls/backpack_plant_scatter.hda (SOP "Backpack Plant Scatter").
+
+    hython tools/build_plant_scatter.py
+
+Run it with the oldest Houdini the plugin supports (20.5) so every newer
+version can load the asset. The asset is a Scatter followed by one
+wrangle that writes the attributes the plant's Point Instancer reads:
+
+    s@variant          prototype prim name: "Var3", or "Var3_LOD2" when the
+                       plant has "Load Every LOD" on
+    s@variation        "Var3"
+    i@variation_index  index into the plant's variations
+    i@lod              the LOD (fixed, or by distance to a camera)
+    p@orient, f@pscale
+"""
+
+import os
+import shutil
+
+import hou
+
+TYPE = "backpack::plant_scatter"
+LABEL = "Backpack Plant Scatter"
+HDA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "otls", "backpack_plant_scatter.hda")
+
+# Read the plant through hidden parameters so the wrangle only does ch("../x").
+PLANT = 'chs("plant")'
+
+WRANGLE = r'''// Backpack Plant Scatter: s@variant names the prototype prim.
+string vars[] = split(chs("../variations"));
+int n = len(vars);
+if (n == 0) {
+    warning("Set Plant to a Backpack plant (/stage/<Plant>).");
+    return;
+}
+float seed = chf("../variation_seed");
+float r = rand(set(@ptnum, seed, 0.618));
+float v = r;
+int mode = chi("../variation_mode");
+if (mode == 1) {
+    float nz = noise(@P * chf("../noise_freq") + chv("../noise_offset") + seed);
+    v = lerp(clamp(fit(nz, 0.3, 0.7, 0, 1), 0, 1), r, chf("../jitter"));
+} else if (mode == 2) {
+    float a = point(0, chs("../variation_attrib"), @ptnum);
+    v = lerp(clamp(a, 0, 1), r, chf("../jitter"));
+}
+int idx = clamp(int(floor(v * n)), 0, n - 1);
+s@variation = vars[idx];
+i@variation_index = idx;
+
+int lod = chi("../lod");
+if (chi("../lod_from_camera")) {
+    matrix m = chi("../camera_source") == 0
+        ? usd_worldtransform("op:" + chs("../camera_lop_path"), chs("../camera_prim"))
+        : optransform(chs("../camera_obj_path"));
+    vector cam = {0, 0, 0} * m;
+    lod = int(rint(fit(distance(@P, cam), chf("../near"), chf("../far"),
+                       chi("../lod_min"), chi("../lod_max"))));
+    if (!chi("../all_lods"))
+        warning("Turn on Load Every LOD on the plant for a LOD per instance.");
+}
+i@lod = clamp(lod, 0, chi("../plant_max_lod"));
+s@variant = chi("../all_lods") ? sprintf("%s_LOD%d", vars[idx], i@lod) : vars[idx];
+
+vector4 q = quaternion(chi("../random_yaw") ? rand(set(@ptnum, seed, 7.31)) * 2 * PI : 0, {0, 1, 0});
+if (chi("../align_normal") && haspointattrib(0, "N")) {
+    vector nrm = point(0, "N", @ptnum);
+    q = qmultiply(dihedral({0, 1, 0}, normalize(nrm)), q);
+}
+p@orient = q;
+f@pscale = fit01(rand(set(@ptnum, seed, 3.17)), chf("../scale_min"), chf("../scale_max"));
+'''
+
+# Turning on LOD From Camera needs one prototype per LOD on the plant.
+CAMERA_CALLBACK = (
+    "n = kwargs['node']; p = hou.node(n.evalParm('plant')); "
+    "p is not None and n.evalParm('lod_from_camera') and p.parm('all_lods') is not None "
+    "and p.parm('all_lods').set(1)")
+
+HELP = """= Backpack Plant Scatter =
+
+#type: node
+#context: sop
+#internal: backpack::plant_scatter
+
+\"\"\"Scatters points for a Backpack plant's Point Instancer.\"\"\"
+
+Scatters points on the input surface like the Scatter SOP, then writes
+`s@variant` (the prototype prim name), `s@variation`, `i@variation_index`,
+`i@lod`, `p@orient` and `f@pscale`.
+
+Variations come from the plant (/stage/<Plant>), picked at random, by
+noise, or by a painted point attribute (0..1 maps to the first..last
+variation; paint it with Attribute Paint before this node).
+
+With __LOD From Camera__ on, instances near the camera get LOD Min and
+instances at Far get LOD Max. This turns on __Load Every LOD__ on the
+plant, which loads one prototype per variation and LOD.
+"""
+
+
+def _p(cls, *args, hide_when=None, disable_when=None, **kwargs):
+    """A parm template with optional hide / disable conditions."""
+    t = cls(*args, **kwargs)
+    if hide_when:
+        t.setConditional(hou.parmCondType.HideWhen, hide_when)
+    if disable_when:
+        t.setConditional(hou.parmCondType.DisableWhen, disable_when)
+    return t
+
+
+def _parms() -> hou.ParmTemplateGroup:
+    g = hou.ParmTemplateGroup()
+    plant = _p(hou.StringParmTemplate, 
+        "plant", "Plant", 1, string_type=hou.stringParmType.NodeReference,
+        help="The Backpack plant subnet in /stage; its variations and LODs are read from it.")
+    plant.setTags({"opfilter": "!!LOP!!", "oprelative": "/"})
+    g.append(plant)
+    hidden = (
+        _p(hou.StringParmTemplate, "variations", "Variations", 1,
+                               default_expression=('chs(%s + "/variations")' % PLANT,)),
+        _p(hou.IntParmTemplate, "all_lods", "All LODs", 1,
+                            default_expression=('ch(%s + "/all_lods")' % PLANT,)),
+        _p(hou.IntParmTemplate, "plant_max_lod", "Plant Max LOD", 1,
+                            default_expression=('ch(%s + "/max_lod")' % PLANT,)),
+        _p(hou.StringParmTemplate, "camera_lop_path", "Camera LOP Path", 1,
+                               default_expression=('opfullpath(chs("camera_lop"))',)),
+        _p(hou.StringParmTemplate, "camera_obj_path", "Camera Object Path", 1,
+                               default_expression=('opfullpath(chs("camera_obj"))',)),
+    )
+    for t in hidden:
+        t.hide(True)
+        g.append(t)
+
+    scatter = hou.FolderParmTemplate("scatter_folder", "Scatter", (
+        _p(hou.IntParmTemplate, "npts", "Count", 1, default_value=(1000,), min=0, max=100000,
+                            help="Total number of points."),
+        _p(hou.FloatParmTemplate, "seed", "Global Seed", 1, default_value=(0,), max=100),
+        _p(hou.ToggleParmTemplate, "usedensityattrib", "Use Density Attribute", default_value=False,
+                               help="Scatter more points where a point attribute (paint it) is higher."),
+        _p(hou.StringParmTemplate, "densityattrib", "Density Attribute", 1, default_value=("density",),
+                               disable_when="{ usedensityattrib == 0 }"),
+        _p(hou.ToggleParmTemplate, "relaxpoints", "Relax Points", default_value=True),
+        _p(hou.IntParmTemplate, "relaxiterations", "Relax Iterations", 1, default_value=(10,), max=100,
+                            disable_when="{ relaxpoints == 0 }"),
+    ), folder_type=hou.folderType.Tabs)
+
+    variation = hou.FolderParmTemplate("variation_folder", "Variation", (
+        _p(hou.MenuParmTemplate, "variation_mode", "Variation From", ("random", "noise", "attribute"),
+                             ("Random", "Noise", "Painted Attribute"), default_value=0,
+                             help="How each point picks a variation."),
+        _p(hou.FloatParmTemplate, "variation_seed", "Seed", 1, default_value=(0,), max=100),
+        _p(hou.FloatParmTemplate, "noise_freq", "Noise Frequency", 1, default_value=(0.2,), max=5,
+                              hide_when="{ variation_mode != noise }",
+                              help="Larger = smaller patches of one variation."),
+        _p(hou.FloatParmTemplate, "noise_offset", "Noise Offset", 3, default_value=(0, 0, 0),
+                              hide_when="{ variation_mode != noise }"),
+        _p(hou.StringParmTemplate, "variation_attrib", "Attribute", 1, default_value=("variation_mask",),
+                               hide_when="{ variation_mode != attribute }",
+                               help="A float point attribute on the input, 0..1 = first..last variation."),
+        _p(hou.FloatParmTemplate, "jitter", "Randomness", 1, default_value=(0.1,), min=0, max=1,
+                              min_is_strict=True, max_is_strict=True,
+                              hide_when="{ variation_mode == random }",
+                              help="Mixes random choices into the noise or attribute."),
+    ), folder_type=hou.folderType.Tabs)
+
+    transform = hou.FolderParmTemplate("transform_folder", "Transform", (
+        _p(hou.ToggleParmTemplate, "random_yaw", "Random Rotation", default_value=True,
+                               help="Random rotation around the up axis."),
+        _p(hou.ToggleParmTemplate, "align_normal", "Align to Normal", default_value=False,
+                               help="Tilt instances to the surface normal N."),
+        _p(hou.FloatParmTemplate, "scale_min", "Scale Min", 1, default_value=(0.8,), max=2),
+        _p(hou.FloatParmTemplate, "scale_max", "Scale Max", 1, default_value=(1.2,), max=2),
+    ), folder_type=hou.folderType.Tabs)
+
+    lod = hou.FolderParmTemplate("lod_folder", "LOD", (
+        _p(hou.IntParmTemplate, "lod", "LOD", 1, default_expression=('ch(%s + "/lod")' % PLANT,),
+                            min=0, max=8, disable_when="{ lod_from_camera == 1 }",
+                            help="LOD of every instance (with Load Every LOD on the plant)."),
+        _p(hou.ToggleParmTemplate, "lod_from_camera", "Set LOD From Camera", default_value=False,
+                               script_callback=CAMERA_CALLBACK,
+                               script_callback_language=hou.scriptLanguage.Python,
+                               help="Near the camera LOD Min, at Far LOD Max. Turns on "
+                                    "Load Every LOD on the plant."),
+        _p(hou.MenuParmTemplate, "camera_source", "Camera", ("lop", "obj"),
+                             ("Solaris Camera", "Object Camera"), default_value=0,
+                             hide_when="{ lod_from_camera == 0 }"),
+        _node_ref("camera_lop", "Camera Stage", "!!LOP!!",
+                  "{ lod_from_camera == 0 } { camera_source != lop }",
+                  "A LOP whose stage has the camera (not one downstream of this instancer)."),
+        _p(hou.StringParmTemplate, "camera_prim", "Camera Prim", 1, default_value=("/cameras/camera1",),
+                               hide_when="{ lod_from_camera == 0 } { camera_source != lop }"),
+        _node_ref("camera_obj", "Camera Object", "!!OBJ/CAMERA!!",
+                  "{ lod_from_camera == 0 } { camera_source != obj }", None),
+        _p(hou.FloatParmTemplate, "near", "Near", 1, default_value=(5,), max=100,
+                              hide_when="{ lod_from_camera == 0 }",
+                              help="Distance that gets LOD Min."),
+        _p(hou.FloatParmTemplate, "far", "Far", 1, default_value=(100,), max=1000,
+                              hide_when="{ lod_from_camera == 0 }",
+                              help="Distance that gets LOD Max."),
+        _p(hou.IntParmTemplate, "lod_min", "LOD Min", 1, default_value=(0,), max=8,
+                            hide_when="{ lod_from_camera == 0 }"),
+        _p(hou.IntParmTemplate, "lod_max", "LOD Max", 1,
+                            default_expression=('ch(%s + "/max_lod")' % PLANT,), max=8,
+                            hide_when="{ lod_from_camera == 0 }",
+                            help="Defaults to the plant's last LOD."),
+    ), folder_type=hou.folderType.Tabs)
+
+    for f in (scatter, variation, transform, lod):
+        g.append(f)
+    return g
+
+
+def _node_ref(name, label, opfilter, hide_when, help_text):
+    t = _p(hou.StringParmTemplate, name, label, 1, string_type=hou.stringParmType.NodeReference,
+           hide_when=hide_when, help=help_text)
+    t.setTags({"opfilter": opfilter, "oprelative": "."})
+    return t
+
+
+def build() -> str:
+    path = os.path.normpath(HDA)
+    if os.path.exists(path):
+        hou.hda.uninstallFile(path)
+        os.remove(path)
+    geo = hou.node("/obj").createNode("geo", "build_plant_scatter")
+    sub = geo.createNode("subnet", "plant_scatter")
+    scatter = sub.createNode("scatter", "scatter")
+    scatter.setInput(0, sub.indirectInputs()[0])
+    for parm in ("npts", "seed", "usedensityattrib", "relaxpoints", "relaxiterations"):
+        scatter.parm(parm).setExpression('ch("../%s")' % parm)
+    scatter.parm("densityattrib").set('`chs("../densityattrib")`')
+    wrangle = sub.createNode("attribwrangle", "variants")
+    wrangle.parm("snippet").set(WRANGLE)
+    wrangle.setInput(0, scatter)
+    out = sub.createNode("output", "output0")
+    out.setInput(0, wrangle)
+    sub.layoutChildren()
+
+    node = sub.createDigitalAsset(name=TYPE, hda_file_name=path, description=LABEL,
+                                  min_num_inputs=1, max_num_inputs=1)
+    d = node.type().definition()
+    d.setParmTemplateGroup(_parms())
+    d.addSection("Help", HELP)
+    tools = d.sections().get("Tools.shelf")
+    if tools is not None:
+        tools.setContents(tools.contents().replace("Digital Assets", "Backpack"))
+    d.setIcon("SOP_scatter")
+    d.save(path, node)
+    geo.destroy()
+    shutil.rmtree(os.path.join(os.path.dirname(path), "backup"), ignore_errors=True)
+    return path
+
+
+if __name__ == "__main__":
+    print("wrote", build())

@@ -2,26 +2,33 @@
 
 import_plant(msg) builds, after the /stage display node:
 
-  /stage/<Plant>                  subnet LOP, parameter "lod" (all variations)
+  /stage/<Plant>                  subnet LOP, parameters "lod" (all
+                                  variations) and "all_lods"
       variations                  SOP Create: every Var<N> FBX at the LOD,
                                   scaled cm → m, one prim per variation at
-                                  /<Plant>/protos/Var<N>
+                                  /<Plant>/protos/Var<N> — or, with
+                                  "all_lods", one per variation and LOD at
+                                  /<Plant>/protos/Var<N>_LOD<k> (for LOD by
+                                  camera distance); prim attributes
+                                  variation, variation_index, lod
       materials                   Material Library: <Plant> (Atlas maps) and
                                   <Plant>_billboard (when the last LOD is a
                                   billboard), prims under /<Plant>/materials
       assign                      Assign Material: the billboard material
-                                  when "lod" is the billboard LOD
+                                  on the billboard LOD
   /stage/<Plant>_instancer        Point Instancer at /<Plant>_instances:
                                   prototypes /<Plant>/protos/*, picked by the
-                                  point attribute s@variant ("Var3"); its
-                                  internal SOP has example points (grid →
-                                  scatter → variant / orient / pscale) to
-                                  replace with your own.
+                                  point attribute s@variant ("Var3" or
+                                  "Var3_LOD2"); its internal SOP is a grid
+                                  (replace it with your surface) → Backpack
+                                  Plant Scatter (otls/backpack_plant_scatter.hda).
 
 msg keys: name, lod, max_lod, billboard_lod (or None), variations
 [{name, template ("…/Var1_LOD{lod}.fbx"), lods}], maps, billboard,
 renderer.
 """
+
+import os
 
 import hou
 
@@ -30,6 +37,9 @@ from backpack_hou.pipeline_ops import _unique, add_to_stage, safe_name
 
 # Quixel FBX files are in centimetres.
 FBX_SCALE = 0.01
+
+SCATTER_TYPE = "backpack::plant_scatter"
+SCATTER_HDA = os.path.join(os.path.dirname(__file__), "..", "..", "otls", "backpack_plant_scatter.hda")
 
 
 def import_plant(msg: dict) -> str:
@@ -55,7 +65,7 @@ def import_plant(msg: dict) -> str:
 
 def _build(stage, sub, name, root, msg, renderer, variations, max_lod, billboard_lod, billboard) -> str:
     sub.setComment("Backpack: Quixel plant, %d variations" % len(variations))
-    _add_parms(sub, max_lod, billboard_lod)
+    _add_parms(sub, max_lod, billboard_lod, [v["name"] for v in variations])
     sub.parm("lod").set(min(int(msg.get("lod", 0)), max_lod))
 
     geo = _variations(sub, root, variations)
@@ -63,43 +73,56 @@ def _build(stage, sub, name, root, msg, renderer, variations, max_lod, billboard
     lib.setInput(0, geo)
     lib.parm("matpathprefix").set(root + "/materials/")
     atlas = stage_materials.build_in(lib, name, msg.get("maps", {}), renderer, foliage=True)
-    atlas_prim = root + "/materials/" + hou.node(atlas).name()
-    material = atlas_prim
-    if billboard_lod is not None and billboard:
-        board = stage_materials.build_in(lib, name + "_billboard", billboard, renderer, foliage=True)
-        board_prim = root + "/materials/" + hou.node(board).name()
-        material = '`ifs(ch("../lod") >= ch("../billboard_lod"), "%s", "%s")`' % (board_prim, atlas_prim)
-
     assign = sub.createNode("assignmaterial", "assign")
     assign.setInput(0, lib)
     assign.parm("primpattern1").set(root + "/protos/*")
-    assign.parm("matspecpath1").set(material)
+    assign.parm("matspecpath1").set(root + "/materials/" + hou.node(atlas).name())
+    if billboard_lod is not None and billboard:
+        board = stage_materials.build_in(lib, name + "_billboard", billboard, renderer, foliage=True)
+        # Later assignments win: the billboard LOD prims, or every prim
+        # when the one loaded LOD is the billboard.
+        assign.parm("nummaterials").set(2)
+        assign.parm("primpattern2").set(
+            '`ifs(ch("../all_lods"), "{0}/protos/*_LOD{1}", ifs(ch("../lod") >= {1}, "{0}/protos/*", ""))`'
+            .format(root, billboard_lod))
+        assign.parm("matspecpath2").set(root + "/materials/" + hou.node(board).name())
     sub.node("output0").setInput(0, assign)
     sub.layoutChildren()
     add_to_stage(sub)
 
-    _instancer(stage, sub, name, root, [v["name"] for v in variations])
+    _instancer(stage, sub, name, root)
     sub.setSelected(True, clear_all_selected=True)
     return sub.path()
 
 
-def _add_parms(sub, max_lod: int, billboard_lod) -> None:
+def _add_parms(sub, max_lod: int, billboard_lod, var_names: list) -> None:
     group = sub.parmTemplateGroup()
     lod = hou.IntParmTemplate(
         "lod", "LOD", 1, default_value=(0,), min=0, max=max_lod,
         min_is_strict=True, max_is_strict=True,
         help="Level of detail of every variation (0 = full detail).")
+    lod.setConditional(hou.parmCondType.DisableWhen, "{ all_lods == 1 }")
+    all_lods = hou.ToggleParmTemplate(
+        "all_lods", "Load Every LOD", default_value=False,
+        help="One prototype per variation and LOD (Var3_LOD2), so a scatter "
+             "can pick the LOD per instance, e.g. by camera distance.")
     board = hou.IntParmTemplate(
         "billboard_lod", "Billboard LOD", 1,
         default_value=(billboard_lod if billboard_lod is not None else -1,),
         help="The LOD that is a billboard and uses the billboard material (-1: none).")
-    folder = hou.FolderParmTemplate("backpack", "Backpack Plant", (lod, board))
+    # Read by Backpack Plant Scatter.
+    top = hou.IntParmTemplate("max_lod", "Max LOD", 1, default_value=(max_lod,))
+    top.hide(True)
+    names = hou.StringParmTemplate("variations", "Variations", 1, default_value=(" ".join(var_names),))
+    names.hide(True)
+    folder = hou.FolderParmTemplate("backpack", "Backpack Plant", (lod, all_lods, board, top, names))
     group.append(folder)
     sub.setParmTemplateGroup(group)
 
 
 def _variations(sub, root: str, variations: list):
-    """SOP Create with every variation as its own prim under root/protos."""
+    """SOP Create with every variation (and, with all_lods, every LOD of it)
+    as its own prim under root/protos."""
     sc = sub.createNode("sopcreate", "variations")
     sc.setInput(0, sub.indirectInputs()[0])
     sc.parm("primpath").set(root + "/protos")
@@ -109,17 +132,9 @@ def _variations(sub, root: str, variations: list):
     net = sc.node("sopnet/create")
     merge = net.createNode("merge", "variations")
     # File SOP → … create → sopnet → variations (SOP Create) → the subnet
-    lod_parm = "../../../../lod"
+    plant = "../../../.."
     for i, var in enumerate(variations):
-        top = max(int(l) for l in var["lods"])
-        expr = '`min(ch("%s"), %d)`' % (lod_parm, top)
-        reader = net.createNode("file", var["name"])
-        reader.parm("file").set(var["template"].replace("{lod}", expr))
-        tag = net.createNode("attribwrangle", "name_" + var["name"])
-        tag.parm("class").set("primitive")
-        tag.parm("snippet").set('s@name = "%s";' % var["name"])
-        tag.setInput(0, reader)
-        merge.setInput(i, tag)
+        merge.setInput(i, _variation(net, plant, var, i, max(int(l) for l in var["lods"])))
     clean = net.createNode("attribdelete", "clean")
     clean.parm("ptdel").set("fbx_*")
     clean.parm("primdel").set("shop_materialpath")
@@ -136,7 +151,49 @@ def _variations(sub, root: str, variations: list):
     return sc
 
 
-def _instancer(stage, sub, name: str, root: str, var_names: list):
+def _variation(net, plant: str, var: dict, index: int, top: int):
+    """A For-Each over the LODs of one variation: one pass (the plant's
+    "lod") or, with all_lods, max_lod + 1 passes. LODs past the
+    variation's own last one reuse that one."""
+    v = var["name"]
+    begin = net.createNode("block_begin", "each_lod_" + v)
+    begin.parm("method").set("metadata")
+    end = net.createNode("block_end", "end_" + v)
+    end.parm("itermethod").set("count")
+    end.parm("method").set("merge")
+    end.parm("iterations").setExpression(
+        'if(ch("%s/all_lods"), ch("%s/max_lod") + 1, 1)' % (plant, plant))
+    begin.parm("blockpath").set("../" + end.name())
+    end.parm("blockpath").set("../" + begin.name())
+    end.parm("templatepath").set("../" + begin.name())
+    lod = 'if(ch("{0}/all_lods"), detail("../{1}", "iteration", 0), ch("{0}/lod"))'.format(plant, begin.name())
+    reader = net.createNode("file", v)
+    reader.parm("file").set(var["template"].replace("{lod}", "`min(%s, %d)`" % (lod, top)))
+    tag = net.createNode("attribwrangle", "tag_" + v)
+    tag.parm("class").set("primitive")
+    tag.parm("snippet").set(
+        'int all = chi("{plant}/all_lods");\n'
+        'int lod = all ? detail(1, "iteration") : chi("{plant}/lod");\n'
+        's@variation = "{v}";\n'
+        'i@variation_index = {index};\n'
+        'i@lod = min(lod, {top});\n'
+        's@name = all ? sprintf("{v}_LOD%d", lod) : "{v}";\n'
+        .format(plant=plant, v=v, index=index, top=top))
+    tag.setInput(0, reader)
+    tag.setInput(1, begin)
+    end.setInput(0, tag)
+    return end
+
+
+def _scatter_type() -> str:
+    """The Backpack Plant Scatter SOP, installed from the plugin's otls/
+    when Houdini has not loaded the package's HDAs."""
+    if hou.nodeType(hou.sopNodeTypeCategory(), SCATTER_TYPE) is None:
+        hou.hda.installFile(os.path.normpath(SCATTER_HDA))
+    return SCATTER_TYPE
+
+
+def _instancer(stage, sub, name: str, root: str):
     inst = stage.createNode("instancer", _unique(stage, name + "_instancer"))
     inst.setInput(0, sub)
     inst.parm("primpath").set("%s_instances" % root)
@@ -149,21 +206,12 @@ def _instancer(stage, sub, name: str, root: str, var_names: list):
     grid = inst.createNode("grid", "replace_with_your_surface")
     grid.parm("sizex").set(10)
     grid.parm("sizey").set(10)
-    scatter = inst.createNode("scatter", "scatter")
+    scatter = inst.createNode(_scatter_type(), "plant_scatter")
+    scatter.parm("plant").set(sub.path())
     scatter.parm("npts").set(100)
     scatter.setInput(0, grid)
-    attrs = inst.createNode("attribwrangle", "instance_attributes")
-    attrs.parm("snippet").set(
-        "// s@variant picks the prototype (its prim name); orient and pscale\n"
-        "// place each instance.\n"
-        "string variants[] = {%s};\n"
-        "s@variant = variants[int(rand(@ptnum + 0.618) * len(variants))];\n"
-        "p@orient = quaternion(radians(rand(@ptnum + 7.31) * 360), {0, 1, 0});\n"
-        "f@pscale = fit01(rand(@ptnum + 3.17), 0.8, 1.2);\n"
-        % ", ".join('"%s"' % n for n in var_names))
-    attrs.setInput(0, scatter)
     out = inst.createNode("null", "OUT_points")
-    out.setInput(0, attrs)
+    out.setInput(0, scatter)
     out.setDisplayFlag(True)
     out.setRenderFlag(True)
     inst.layoutChildren()
