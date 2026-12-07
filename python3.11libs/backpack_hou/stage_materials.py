@@ -5,6 +5,7 @@ build_stage_material(name, maps, renderer)
     renderer "redshift" → RS material builder (material_builder.build_rs_material)
              "karma"    → Karma Material Builder (MaterialX standard surface)
              "mtlx"     → MaterialX Builder
+             "arnold_mtlx" → USD MaterialX Builder (Arnold), as HtoA's tool makes it
              "arnold"   → Arnold Material Builder (standard_surface)
 
 Map keys are Backpack sub-types (albedo, ao, normal, bump, roughness,
@@ -15,7 +16,7 @@ import re
 
 import hou
 
-RENDERERS = ("redshift", "karma", "mtlx", "arnold")
+RENDERERS = ("redshift", "karma", "mtlx", "arnold", "arnold_mtlx")
 
 # sub-type → (standard surface input, image type, colour data)
 _MTLX_PORTS = {
@@ -89,7 +90,7 @@ def build_stage_material(name: str, maps: dict, renderer: str = "redshift") -> s
             raise RuntimeError("Arnold (HtoA) is not available in this Houdini.")
         path = _build_arnold(lib, name, maps)
     else:
-        path = _build_mtlx(lib, name, maps, karma=renderer == "karma")
+        path = _build_mtlx(lib, name, maps, renderer)
     node = hou.node(path)
     node.setSelected(True, clear_all_selected=True)
     return path
@@ -110,17 +111,25 @@ def _node_name(lib, name: str) -> str:
     return unique
 
 
-# ── MaterialX / Karma ────────────────────────────────────────────────────────
+# ── MaterialX / Karma / Arnold MaterialX ──────────────────────────────────────
 
-def _build_mtlx(lib, name: str, maps: dict, karma: bool) -> str:
+def _build_mtlx(lib, name: str, maps: dict, renderer: str) -> str:
     import voptoolutils
 
     node_name = _node_name(lib, name)
     sub = lib.createNode("subnet", node_name)
-    if karma:
+    if renderer == "karma":
         voptoolutils._setupMtlXBuilderSubnet(
             subnet_node=sub, name=node_name, mask=voptoolutils.KARMAMTLX_TAB_MASK,
             folder_label="Karma Material Builder", render_context="kma")
+    elif renderer == "arnold_mtlx":
+        # Same as HtoA's "USD MaterialX Builder (Arnold)" tool.
+        voptoolutils._setupMtlXBuilderSubnet(
+            subnet_node=sub, name=node_name, mask="ArnoldMaterialX " + voptoolutils.MTLX_TAB_MASK,
+            folder_label="USD MaterialX Builder (Arnold)", render_context="mtlx")
+        folder = sub.parm("folder1")
+        if folder is not None:
+            folder.set(1)
     else:
         voptoolutils._setupMtlXBuilderSubnet(
             subnet_node=sub, name=node_name, mask=voptoolutils.MTLX_TAB_MASK,
