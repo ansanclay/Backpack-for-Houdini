@@ -16,13 +16,16 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
 - Builds a complete **RS OpenPBR Material** network inside `/mat` — or, sent to
   Solaris, a **Redshift / Karma / MaterialX / Arnold / Arnold MaterialX** material inside the
   **Material Library LOP** you have active (open in the Network Editor, or
-  selected; never created for you)
+  selected; never created for you). Arnold MaterialX puts an Arnold **MtlX Color Correct** between
+  albedo × AO and Base Color (plants: a referenced copy after the translucency too)
 - Adds a single `rsTexture_<name>` node to the active Material Builder (for single-image sends)
 - Links library files through **`$BACKPACK`**: texture paths inside the Backpack library are
   written as `$BACKPACK/…`, and `$BACKPACK` is set as a scene variable (saved with the hip file,
   like `$JOB`) unless it already points there (e.g. from `houdini.env`)
 - Builds **Quixel 3D plants** in Solaris (`plants.py`): a `/stage/<Plant>` subnet with every
-  variation as a prototype (`lod` parameter, billboard material on the billboard LOD), its
+  variation as a prototype (`lod` parameter; the billboard LOD gets a material that specializes
+  the atlas material and swaps only its textures (`billboard_<type>` parameters), so edits to the
+  atlas network carry over — Redshift: a separate material), its
   materials, and a Point Instancer that picks prototypes by the point attribute `s@variant`
 - **Hassan Scatter** SOP (`otls/hassan_scatter.hda`, built by
   `hython tools/build_hassan_scatter.py` in Houdini 20.5): a Scatter that writes `s@variant`,
@@ -178,12 +181,14 @@ MIT
 - `localhost:29700`에서 머티리얼 페이로드 수신 대기
 - `/mat` 안에 **RS OpenPBR Material** 네트워크 자동 빌드 — Solaris로 보내면 활성화된(네트워크
   에디터에서 들어가 있거나 선택한) **Material Library LOP** 안에 **Redshift·Karma·MaterialX·Arnold·Arnold MaterialX**
-  머티리얼을 빌드(라이브러리는 새로 만들지 않음)
+  머티리얼을 빌드(라이브러리는 새로 만들지 않음). Arnold MaterialX는 albedo × AO와 Base Color 사이에 Arnold
+  **MtlX Color Correct**를 넣음(식물은 translucency 뒤에도 레퍼런스 복사본)
 - 단일 이미지 전송 시 활성화된 Material Builder에 `rsTexture_<이름>` 노드 추가
 - 라이브러리 파일을 **`$BACKPACK`**으로 연결: Backpack 라이브러리 안의 텍스처 경로는 `$BACKPACK/…`로 쓰고,
   `$BACKPACK`은 씬 변수로 설정(`$JOB`처럼 hip 파일에 저장; `houdini.env` 등에서 이미 같은 곳을 가리키면 그대로 사용)
 - **Quixel 3D 식물**을 Solaris에 빌드(`plants.py`): 모든 Var를 프로토타입으로 담은 `/stage/<식물>` 서브넷(`lod`
-  파라미터, 빌보드 LOD는 빌보드 머티리얼), 머티리얼, 포인트 속성 `s@variant`로 고르는 Point Instancer
+  파라미터; 빌보드 LOD는 아틀라스 머티리얼을 상속(specialize)하고 텍스처만 바꾼 머티리얼(`billboard_<타입>`
+  파라미터)이라 아틀라스 네트워크 수정이 그대로 반영됨 — Redshift는 별도 머티리얼), 머티리얼, 포인트 속성 `s@variant`로 고르는 Point Instancer
 - **Hassan Scatter** SOP(`otls/hassan_scatter.hda`, Houdini 20.5에서
   `hython tools/build_hassan_scatter.py`로 빌드): 식물 인스턴서용 `s@variant`, `s@variation`, `i@lod`,
   `p@orient`, `f@pscale`을 쓰는 Scatter. 바리에이션은 랜덤·노이즈·페인트한 0..1 포인트 속성으로 지정.

@@ -15,7 +15,11 @@ import_plant(msg) builds, after the /stage display node:
                                   <Plant>_billboard (when the last LOD is a
                                   billboard), prims under /<Plant>/materials
       assign                      Assign Material: the billboard material
-                                  on the billboard LOD
+                                  on the billboard LOD — a material that
+                                  specializes <Plant> and only swaps its
+                                  textures (the "billboard_<type>"
+                                  parameters), so edits to <Plant>'s network
+                                  carry over (Redshift: a separate material)
   /stage/<Plant>_instancer        Point Instancer at /<Plant>_instances:
                                   prototypes /<Plant>/protos/*, picked by the
                                   point attribute s@variant ("Var3" or
@@ -73,19 +77,23 @@ def _build(stage, sub, name, root, msg, renderer, variations, max_lod, billboard
     lib.setInput(0, geo)
     lib.parm("matpathprefix").set(root + "/materials/")
     atlas = stage_materials.build_in(lib, name, msg.get("maps", {}), renderer, foliage=True)
+    atlas_prim = root + "/materials/" + hou.node(atlas).name()
     assign = sub.createNode("assignmaterial", "assign")
     assign.setInput(0, lib)
     assign.parm("primpattern1").set(root + "/protos/*")
-    assign.parm("matspecpath1").set(root + "/materials/" + hou.node(atlas).name())
+    assign.parm("matspecpath1").set(atlas_prim)
     if billboard_lod is not None and billboard:
-        board = stage_materials.build_in(lib, name + "_billboard", billboard, renderer, foliage=True)
         # Later assignments win: the billboard LOD prims, or every prim
         # when the one loaded LOD is the billboard.
         assign.parm("nummaterials").set(2)
         assign.parm("primpattern2").set(
             '`ifs(ch("../all_lods"), "{0}/protos/*_LOD{1}", ifs(ch("../lod") >= {1}, "{0}/protos/*", ""))`'
             .format(root, billboard_lod))
-        assign.parm("matspecpath2").set(root + "/materials/" + hou.node(board).name())
+        if stage_materials.can_promote_files(renderer):
+            _billboard_override(sub, assign, atlas, atlas_prim, root, billboard)
+        else:
+            board = stage_materials.build_in(lib, name + "_billboard", billboard, renderer, foliage=True)
+            assign.parm("matspecpath2").set(root + "/materials/" + hou.node(board).name())
     sub.node("output0").setInput(0, assign)
     sub.layoutChildren()
     add_to_stage(sub)
@@ -93,6 +101,29 @@ def _build(stage, sub, name, root, msg, renderer, variations, max_lod, billboard
     _instancer(stage, sub, name, root)
     sub.setSelected(True, clear_all_selected=True)
     return sub.path()
+
+
+def _billboard_override(sub, assign, atlas: str, atlas_prim: str, root: str, billboard: dict) -> None:
+    """The billboard material specializes the atlas one and swaps only the
+    textures it has a billboard version of; the paths are the subnet's
+    "billboard_<type>" parameters."""
+    promoted = stage_materials.promote_files(atlas)
+    types = [t for t in promoted if t in billboard]
+    group = sub.parmTemplateGroup()
+    folder = group.find("backpack")
+    for t in types:
+        folder.addParmTemplate(hou.StringParmTemplate(
+            "billboard_" + t, "Billboard " + t.capitalize(), 1,
+            string_type=hou.stringParmType.FileReference))
+    group.replace("backpack", folder)
+    sub.setParmTemplateGroup(group)
+    for t in types:
+        sub.parm("billboard_" + t).set(billboard[t])
+    assign.parm("matspecpath2").set(atlas_prim)
+    assign.parm("matparentpath2").set(root + "/materials")
+    assign.parm("parmsovermethod2").set("vexpr")
+    assign.parm("parmsovervexpr2").set("".join(
+        's@%s_file = chs("../billboard_%s");\n' % (t, t) for t in types))
 
 
 def _add_parms(sub, max_lod: int, billboard_lod, var_names: list) -> None:

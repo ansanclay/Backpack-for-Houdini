@@ -5,7 +5,10 @@ build_stage_material(name, maps, renderer)
     renderer "redshift" → RS material builder (material_builder.build_rs_material)
              "karma"    → Karma Material Builder (MaterialX standard surface)
              "mtlx"     → MaterialX Builder
-             "arnold_mtlx" → USD MaterialX Builder (Arnold), as HtoA's tool makes it
+             "arnold_mtlx" → USD MaterialX Builder (Arnold), as HtoA's tool makes it,
+                             with an Arnold MtlX Color Correct after the albedo
+                             (× AO) and, for foliage, a referenced copy after the
+                             translucency
              "arnold"   → Arnold Material Builder (standard_surface)
 
 Map keys are Moseng's Backpack sub-types (albedo, ao, normal, bump, roughness,
@@ -111,6 +114,30 @@ def build_in(lib, name: str, maps: dict, renderer: str, foliage: bool = False) -
     return _build_mtlx(lib, name, maps, renderer, foliage)
 
 
+def can_promote_files(renderer: str) -> bool:
+    """Whether promote_files works: Redshift's texture path is not an input."""
+    return renderer != "redshift"
+
+
+def promote_files(material_path: str) -> list:
+    """Expose each texture's file path (img_<type>) as the material input
+    "<type>_file", so a material that specializes this one can swap the
+    textures and keep the rest of the network. Returns the types."""
+    mat = hou.node(material_path)
+    promoted = []
+    for img in mat.children():
+        if not img.name().startswith("img_"):
+            continue
+        sub_type = img.name()[len("img_"):]
+        parm = "filename" if img.type().name() == "arnold::image" else "file"
+        gen = img.insertParmGenerator(parm, hou.vopParmGenType.Parameter, False)
+        gen.parm("parmname").set(sub_type + "_file")
+        gen.parm("parmlabel").set(sub_type.capitalize() + " File")
+        promoted.append(sub_type)
+    mat.layoutChildren()
+    return promoted
+
+
 def _thin_leaf(surface, color_node) -> None:
     """Translucent thin leaves: subsurface colour from the map, thin-walled."""
     surface.setNamedInput("subsurface_color", color_node, 0)
@@ -161,6 +188,21 @@ def _build_mtlx(lib, name: str, maps: dict, renderer: str, foliage: bool = False
     sub.setComment("Hassan: " + name)
     surface = sub.node("mtlxstandard_surface")
     displace = sub.node("mtlxdisplacement")
+    corrections = []   # Arnold MtlX Color Corrects; later ones reference the first
+
+    def correct(node, label):
+        if renderer != "arnold_mtlx":
+            return node
+        cc = sub.createNode("arnold::mtlxcolor_correct", "color_correct" + label)
+        cc.setNamedInput("input", node, 0)
+        if corrections:
+            first = corrections[0]
+            for parm in first.parms():
+                own = cc.parm(parm.name())
+                if own is not None and parm.name() != "signature" and not parm.name().startswith("input"):
+                    own.set(parm)   # channel reference
+        corrections.append(cc)
+        return cc
 
     def image(sub_type, path, signature, color):
         img = sub.createNode("mtlximage", "img_" + sub_type)
@@ -181,7 +223,7 @@ def _build_mtlx(lib, name: str, maps: dict, renderer: str, foliage: bool = False
                 mul.setNamedInput("in1", img, 0)
                 mul.setNamedInput("in2", ao, 0)
                 img = mul
-            surface.setNamedInput("base_color", img, 0)
+            surface.setNamedInput("base_color", correct(img, ""), 0)
         elif sub_type == "normal":
             img = image("normal", path, "vector3", False)
             nmap = sub.createNode("mtlxnormalmap", "normalmap")
@@ -198,7 +240,7 @@ def _build_mtlx(lib, name: str, maps: dict, renderer: str, foliage: bool = False
             if displace is not None:
                 displace.setNamedInput("displacement", image("displacement", path, "default", False), 0)
         elif sub_type == "translucency" and foliage:
-            _thin_leaf(surface, image("translucency", path, "color3", True))
+            _thin_leaf(surface, correct(image("translucency", path, "color3", True), "_translucency"))
         elif sub_type in _MTLX_PORTS:
             port, signature, color = _MTLX_PORTS[sub_type]
             surface.setNamedInput(port, image(sub_type, path, signature, color), 0)
