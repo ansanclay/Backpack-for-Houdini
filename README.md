@@ -21,6 +21,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng Backpack](htt
 - Links library files through **`$BACKPACK`**: texture paths inside the Backpack library are
   written as `$BACKPACK/…`, and `$BACKPACK` is set as a scene variable (saved with the hip file,
   like `$JOB`) unless it already points there (e.g. from `houdini.env`)
+- Builds **Quixel 3D plants** in Solaris (`plants.py`): a `/stage/<Plant>` subnet with every
+  variation as a prototype (`lod` parameter, billboard material on the billboard LOD), its
+  materials, and a Point Instancer that picks prototypes by the point attribute `s@variant`
 - Works with Moseng Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -141,6 +144,7 @@ The server ACKs immediately, then defers scene work to Houdini's main thread via
 | `save_scene` | `path` (must not exist) | `status: saved`, `path` — or `status: error` |
 | `open_scene` | `path` | `status: received` |
 | `import_cache` | `path` (`$F4` for sequences), `name`, `context: obj \| stage` | `status: received` |
+| `import_plant` | `name`, `lod`, `max_lod`, `billboard_lod`, `variations` (`name`, `template` with `{lod}`, `lods`), `maps`, `billboard`, `renderer`, `library` | `status: built` + `node`, or `error` |
 
 ---
 
@@ -167,6 +171,8 @@ MIT
 - 단일 이미지 전송 시 활성화된 Material Builder에 `rsTexture_<이름>` 노드 추가
 - 라이브러리 파일을 **`$BACKPACK`**으로 연결: Backpack 라이브러리 안의 텍스처 경로는 `$BACKPACK/…`로 쓰고,
   `$BACKPACK`은 씬 변수로 설정(`$JOB`처럼 hip 파일에 저장; `houdini.env` 등에서 이미 같은 곳을 가리키면 그대로 사용)
+- **Quixel 3D 식물**을 Solaris에 빌드(`plants.py`): 모든 Var를 프로토타입으로 담은 `/stage/<식물>` 서브넷(`lod`
+  파라미터, 빌보드 LOD는 빌보드 머티리얼), 머티리얼, 포인트 속성 `s@variant`로 고르는 Point Instancer
 - Moseng Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다

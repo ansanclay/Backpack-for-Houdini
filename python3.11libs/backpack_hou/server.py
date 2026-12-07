@@ -8,7 +8,7 @@ Backpack needs (ping with the open scene, saving a version) wait for the
 main thread with hdefereval.executeInMainThreadWithResult().
 
 Actions (protocol 2): ping, import_material (context "obj" | "stage"),
-send_image, save_scene, open_scene, import_cache.
+send_image, save_scene, open_scene, import_cache, import_plant.
 """
 
 import json
@@ -111,6 +111,15 @@ class BackpackServer:
             if action == "import_material":
                 self._dispatch_import(msg, conn)
                 return   # conn closed inside _dispatch_import after ACK
+
+            elif action == "import_plant":
+                try:
+                    path = _on_main(_plant, msg)
+                    _log("Plant built: %s" % path)
+                    _send_response(conn, {"status": "built", "node": path, "message": "Built %s" % path})
+                except Exception as exc:
+                    traceback.print_exc()
+                    _send_response(conn, {"status": "error", "message": str(exc)})
 
             elif action == "send_image":
                 self._dispatch_image(msg, conn)
@@ -248,6 +257,23 @@ def _linker():
 def _stage_material(name: str, maps: dict, renderer: str, library: str) -> str:
     maps = _linker().link_maps(maps, library)
     return _ops_result("import_material_stage", name, maps, renderer)
+
+
+def _plant(msg: dict) -> str:
+    """A Quixel 3D plant in /stage (plants.py, reloaded)."""
+    import importlib
+    from backpack_hou import pipeline_ops, plants, stage_materials
+    _reload_material_builder()
+    for mod in (pipeline_ops, stage_materials, plants):
+        importlib.reload(mod)
+    link = _linker()
+    library = msg.get("library", "")
+    msg = dict(msg)
+    msg["maps"] = link.link_maps(msg.get("maps", {}), library)
+    msg["billboard"] = link.link_maps(msg.get("billboard") or {}, library)
+    msg["variations"] = [dict(v, template=link.link_path(v.get("template", ""), library))
+                         for v in msg.get("variations", [])]
+    return plants.import_plant(msg)
 
 
 def _build_deferred(name: str, maps: dict, preview: str, library: str = "") -> None:

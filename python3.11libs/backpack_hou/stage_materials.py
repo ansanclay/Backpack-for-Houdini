@@ -80,20 +80,44 @@ def build_stage_material(name: str, maps: dict, renderer: str = "redshift") -> s
             "No active Material Library: select a Material Library LOP "
             "in /stage (or dive into one) and send again."
         )
-    if renderer == "redshift":
-        if hou.nodeType(hou.vopNodeTypeCategory(), "redshift_vopnet") is None:
-            raise RuntimeError("Redshift is not available in this Houdini.")
-        from backpack_hou.material_builder import build_rs_material
-        path = build_rs_material(name, maps, parent_path=lib.path())
-    elif renderer == "arnold":
-        if hou.nodeType(hou.vopNodeTypeCategory(), "arnold_materialbuilder") is None:
-            raise RuntimeError("Arnold (HtoA) is not available in this Houdini.")
-        path = _build_arnold(lib, name, maps)
-    else:
-        path = _build_mtlx(lib, name, maps, renderer)
+    path = build_in(lib, name, maps, renderer)
     node = hou.node(path)
     node.setSelected(True, clear_all_selected=True)
     return path
+
+
+def check_renderer(renderer: str) -> None:
+    """Raise if `renderer` is unknown or not installed in this Houdini."""
+    if renderer not in RENDERERS:
+        raise ValueError("unknown renderer %r" % renderer)
+    vop = hou.vopNodeTypeCategory()
+    if renderer == "redshift" and hou.nodeType(vop, "redshift_vopnet") is None:
+        raise RuntimeError("Redshift is not available in this Houdini.")
+    if renderer == "arnold" and hou.nodeType(vop, "arnold_materialbuilder") is None:
+        raise RuntimeError("Arnold (HtoA) is not available in this Houdini.")
+
+
+def build_in(lib, name: str, maps: dict, renderer: str, foliage: bool = False) -> str:
+    """Build the material inside `lib` (a Material Library LOP or matnet).
+
+    `foliage`: translucency lights thin leaves from behind (thin-walled
+    subsurface) instead of making them transmissive."""
+    check_renderer(renderer)
+    if renderer == "redshift":
+        from backpack_hou.material_builder import build_rs_material
+        return build_rs_material(name, maps, parent_path=lib.path(), foliage=foliage)
+    if renderer == "arnold":
+        return _build_arnold(lib, name, maps, foliage)
+    return _build_mtlx(lib, name, maps, renderer, foliage)
+
+
+def _thin_leaf(surface, color_node) -> None:
+    """Translucent thin leaves: subsurface colour from the map, thin-walled."""
+    surface.setNamedInput("subsurface_color", color_node, 0)
+    for parm, value in (("subsurface", 0.5), ("thin_walled", 1)):
+        p = surface.parm(parm)
+        if p is not None:
+            p.set(value)
 
 
 def _sorted(maps: dict):
@@ -113,7 +137,7 @@ def _node_name(lib, name: str) -> str:
 
 # ── MaterialX / Karma / Arnold MaterialX ──────────────────────────────────────
 
-def _build_mtlx(lib, name: str, maps: dict, renderer: str) -> str:
+def _build_mtlx(lib, name: str, maps: dict, renderer: str, foliage: bool = False) -> str:
     import voptoolutils
 
     node_name = _node_name(lib, name)
@@ -173,6 +197,8 @@ def _build_mtlx(lib, name: str, maps: dict, renderer: str) -> str:
         elif sub_type == "displacement":
             if displace is not None:
                 displace.setNamedInput("displacement", image("displacement", path, "default", False), 0)
+        elif sub_type == "translucency" and foliage:
+            _thin_leaf(surface, image("translucency", path, "color3", True))
         elif sub_type in _MTLX_PORTS:
             port, signature, color = _MTLX_PORTS[sub_type]
             surface.setNamedInput(port, image(sub_type, path, signature, color), 0)
@@ -184,7 +210,7 @@ def _build_mtlx(lib, name: str, maps: dict, renderer: str) -> str:
 
 # ── Arnold ───────────────────────────────────────────────────────────────────
 
-def _build_arnold(lib, name: str, maps: dict) -> str:
+def _build_arnold(lib, name: str, maps: dict, foliage: bool = False) -> str:
     builder = lib.createNode("arnold_materialbuilder", _node_name(lib, name))
     builder.setComment("Backpack: " + name)
     out = builder.node("OUT_material")
@@ -221,6 +247,8 @@ def _build_arnold(lib, name: str, maps: dict) -> str:
             surface.setNamedInput("normal", bump, 0)
         elif sub_type == "displacement":
             out.setNamedInput("displacement", image("displacement", path, False), 1)   # r
+        elif sub_type == "translucency" and foliage:
+            _thin_leaf(surface, image("translucency", path, True))
         elif sub_type in _ARNOLD_PORTS:
             port, color = _ARNOLD_PORTS[sub_type]
             output = 1 if port in _ARNOLD_FLOAT else 0   # r, or rgba

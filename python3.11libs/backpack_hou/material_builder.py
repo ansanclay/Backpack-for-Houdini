@@ -129,6 +129,7 @@ def build_rs_material(
     mat_name: str,
     maps: dict[str, str],
     parent_path: str = "/mat",
+    foliage: bool = False,
 ) -> str:
     """Build a Redshift VOP network matching the RS Material Builder layout.
 
@@ -187,6 +188,8 @@ def build_rs_material(
     for sub_type, abs_path in _sort_maps(maps):
         cfg     = port_table.get(sub_type)
         is_raw  = cfg[1] if cfg else True
+        if foliage and sub_type == "translucency":
+            is_raw = False   # a colour (subsurface), not data
         tex_name = "rsTexture_" + sub_type.capitalize()
         tex      = vopnet.createNode("redshift::TextureSampler", tex_name)
         _place(tex, _COL_TEX, row)
@@ -251,6 +254,13 @@ def build_rs_material(
             # Wire to output node's Displacement port (not OpenPBR)
             if out_node:
                 _wire(out_node, "Displacement", disp_rs)
+            continue
+
+        # ── Foliage: translucency lights thin leaves from behind ─────────
+        if sub_type == "translucency" and foliage and port_table is _OPENPBR_PORTS:
+            _wire(mat_node, "subsurface_color", tex)
+            _set_parm(mat_node, "subsurface_weight", 0.5)
+            _set_parm_int(mat_node, "geometry_thin_walled", 1)
             continue
 
         # ── Everything else: direct wire ─────────────────────────────────

@@ -28,6 +28,9 @@ Protocol 2 adds:
   {"action": "open_scene", "path": ...}    → {"status": "received"}
   {"action": "import_cache", "path": ".../fire.$F4.bgeo.sc", "name": "fire",
    "kind": "bgeo.sc", "context": "obj" | "stage"} → {"status": "received"}
+  {"action": "import_plant", "name", "lod", "max_lod", "billboard_lod",
+   "variations": [{"name": "Var1", "template": ".../Var1_LOD{lod}.fbx", "lods": [0, 1]}],
+   "maps", "billboard", "renderer", "library"} → {"status": "built", "node"} | error
 """
 
 import json
