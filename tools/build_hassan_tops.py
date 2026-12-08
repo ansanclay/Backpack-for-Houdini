@@ -28,8 +28,8 @@ import sys
 
 import hou
 
-from build_hassan_pipeline import (ON_CREATED_DETECT, OTLS, READ_ONLY, _asset, _button, _folder_parm, _link, _p,
-                                   _version_parms)
+from build_hassan_pipeline import (DEADLINE_FUNC, DEADLINE_HELP, ON_CREATED_DETECT, OTLS, READ_ONLY, _asset, _button,
+                                   _folder_parm, _link, _p, _version_parms)
 
 SCRIPT_PATH = ('__import__("hassan_hou.%s", fromlist=["x"]).__file__.replace(chr(92), "/")')
 
@@ -44,7 +44,8 @@ def _script_parm(name, module):
               default_expression_language=(hou.scriptLanguage.Python,), hide_when="{ 1 == 1 }")
 
 
-HYTHON = '"$HFS/bin/hython"'
+# hython.exe on Windows: the TOP Deadline Scheduler's Workers look for the file itself.
+HYTHON = '"$HFS/bin/hython`ifs(strcmp($HOUDINI_OS, "Windows") == 0, ".exe", "")`"'
 
 # ── Hassan Shots ──────────────────────────────────────────────────────────────
 
@@ -302,7 +303,7 @@ def show_tops(node):
         pane = hou.ui.paneTabOfType(hou.paneTabType.NetworkEditor)
         if pane is not None:
             pane.setPwd(node.node("topnet"))
-'''
+''' + DEADLINE_FUNC
 
 CACHE_TOPS_HELP = """= Hassan Cache (TOPs) =
 
@@ -329,11 +330,18 @@ Frames in Parallel:
 Single Frame:
     One file per wedge, at the current frame.
 
-__Processes__ is how many work items run at once (the TOP Local Scheduler's
-slots). __Skip Existing__ leaves out frames already on disk (Simulation:
+__Scheduler__ is where they cook: __This Computer__ (the TOP Local
+Scheduler; __Processes__ is how many work items run at once) or
+__Deadline__ (the TOP Deadline Scheduler, with the __Pool__, __Group__ and
+__Priority__ of its job: Houdini stays open while the farm cooks, the
+dialog and Moseng's Backpack's notice come as with This Computer).
+__Skip Existing__ leaves out frames already on disk (Simulation:
 wedges with every frame on disk), to finish a cache that stopped. __Show TOP Network__ opens the network with the work items and
 their logs; __Cancel__ stops the cook. __Save to Disk Here__ writes the same
-files in this Houdini, one after another, without TOPs.
+files in this Houdini, one after another, without TOPs. __Submit to
+Deadline__ submits a Deadline job with a task per work item that needs
+nothing of this Houdini afterwards (Moseng's Hassan's own submission, with
+this Houdini's hython on each Worker).
 
 == Wedges ==
 
@@ -359,7 +367,9 @@ def _cache_tops_parms():
     g.append(_button("cancel", "Cancel", "cancel", join=True))
     g.append(_button("show_tops", "Show TOP Network", "show_tops"))
     g.append(_button("save_here", "Save to Disk Here", "save_here",
-                     "Every work item in this Houdini, one after another (no TOPs)."))
+                     "Every work item in this Houdini, one after another (no TOPs).", join=True))
+    g.append(_button("submit_deadline", "Submit to Deadline", "submit_deadline",
+                     DEADLINE_HELP + " A task per work item."))
     g.append(hou.ToggleParmTemplate("loadfromdisk", "Load from Disk", default_value=False,
                                     help="Read the cache instead of cooking the input."))
     g.append(_p(hou.IntParmTemplate, "load_wedge", "Load Wedge", 1, default_value=(0,), min=0, max=10,
@@ -387,11 +397,20 @@ def _cache_tops_parms():
     g.append(_p(hou.FloatParmTemplate, "f", "Start/End/Inc", 3, default_value=(1001, 1100, 1),
                 naming_scheme=hou.parmNamingScheme.Base1, default_expression=("$FSTART", "$FEND", ""),
                 default_expression_language=(hou.scriptLanguage.Hscript,) * 3, disable_when="{ mode == single }"))
-    g.append(hou.MenuParmTemplate("maxprocsmenu", "Processes", ("0", "-1", "1"),
-                                  ("1/4 of the CPUs", "CPUs Less One", "Custom"),
-                                  help="How many work items run at once."))
+    g.append(hou.MenuParmTemplate("scheduler", "Scheduler", ("local", "deadline"), ("This Computer", "Deadline"),
+                                  help="Where Save to Disk with TOPs cooks the work items: this computer's "
+                                       "processes, or Deadline (Houdini stays open while it cooks)."))
+    g.append(_p(hou.MenuParmTemplate, "maxprocsmenu", "Processes", ("0", "-1", "1"),
+                ("1/4 of the CPUs", "CPUs Less One", "Custom"), help="How many work items run at once.",
+                hide_when="{ scheduler != local }"))
     g.append(_p(hou.IntParmTemplate, "maxprocs", "Slots", 1, default_value=(2,), min=1, max=32, min_is_strict=True,
-                hide_when="{ maxprocsmenu != 1 }"))
+                hide_when="{ maxprocsmenu != 1 } { scheduler != local }"))
+    g.append(_p(hou.StringParmTemplate, "dl_pool", "Pool", 1, help="The Deadline pool (empty: none).",
+                hide_when="{ scheduler != deadline }"))
+    g.append(_p(hou.StringParmTemplate, "dl_group", "Group", 1, help="The Deadline group (empty: none).",
+                hide_when="{ scheduler != deadline }"))
+    g.append(_p(hou.IntParmTemplate, "dl_priority", "Priority", 1, default_value=(50,), min=0, max=100,
+                min_is_strict=True, max_is_strict=True, hide_when="{ scheduler != deadline }"))
     g.append(hou.ToggleParmTemplate("skipexisting", "Skip Existing", default_value=False,
                                     help="Leave out frames already on disk (Simulation: wedges with every frame "
                                          "on disk), e.g. to finish a cache that stopped."))
@@ -432,6 +451,7 @@ def build_cache_tops() -> str:
     sub.createNode("output", "output0").setInput(0, switch)
     tops = sub.createNode("topnet", "topnet")
     tops.node("geometryimport").destroy()
+    tops.createNode("deadlinescheduler", "deadlinescheduler")
     items = tops.createNode("pythonprocessor", "items")
     items.parm("generate").set(CACHE_TOPS_GENERATE)
     cook = tops.createNode("genericgenerator", "cook")
@@ -452,6 +472,17 @@ def build_cache_tops() -> str:
         node.node("load").parm("file").set('`chs("../output")`')
         node.node("switch").parm("input").setExpression('ch("../loadfromdisk")')
         _link(node.node("topnet/localscheduler"), node, ("maxprocsmenu", "maxprocs"))
+        node.node("topnet").parm("topscheduler").set(
+            '`ifs(ch("../scheduler") == 1, "deadlinescheduler", "localscheduler")`')
+        dl = node.node("topnet/deadlinescheduler")
+        for name in ("pool", "group"):
+            dl.parm("deadline_job" + name).set('`ifs(strlen(chs("../../dl_%s")), chs("../../dl_%s"), "none")`'
+                                               % (name, name))
+        dl.parm("deadline_jobpriority").setExpression('ch("../../dl_priority")')
+        dl.parm("deadline_jobbatchname").set('Hassan $HIPNAME `chs("../../name")` v`ch("../../version")`')
+        # deadlinecommand with this Houdini's environment: with an empty one it cannot read the user's
+        # Deadline settings (the client certificate of a secured database).
+        dl.parm("deadline_cmdinheritlocalenv").set(1)
     path = _asset(sub, "hassan::cache_tops", "hassan_cache_tops.hda", "Hassan Cache (TOPs)", "SOP_filecache",
                   _cache_tops_parms(), CACHE_TOPS_MODULE, CACHE_TOPS_HELP, ON_CREATED_DETECT, (1, 1), link)
     geo.destroy()

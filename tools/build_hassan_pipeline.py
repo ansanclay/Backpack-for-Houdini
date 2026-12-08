@@ -112,6 +112,15 @@ with messages.quiet():
     node.hdaModule().detect(node)
 '''
 
+# The Submit to Deadline button of a cache (hassan_hou/deadline.py).
+DEADLINE_FUNC = '''
+
+def submit_deadline(node):
+    from hassan_hou import deadline
+    deadline.submit([node])
+'''
+DEADLINE_HELP = "A Deadline job that writes the same files (this Houdini's hython on each Deadline Worker)."
+
 # Shared by the HDAs with versions; each module defines _versions_folder(node)
 # (where the v<N> folders are) and _VFMT (how a version folder is written).
 VERSION_FUNCS = '''
@@ -367,9 +376,9 @@ def save_background(node):
 
 
 def run(node):
-    """Batch (Hassan Shot Task): save, in this process."""
+    """Batch (Hassan Shot Task, Deadline): save, in this process."""
     save(node)
-'''
+''' + DEADLINE_FUNC
 
 CACHE_HELP = """= Hassan Cache =
 
@@ -391,13 +400,21 @@ Name as a product with its versions; its "Import to Houdini" brings one back
 
 __Version Up__ picks the next free version, __Latest__ the newest on disk.
 Save in Background uses the File Cache's TOP network.
+
+__Submit to Deadline__ saves the scene and submits a Deadline job that
+writes the same files: each task runs this Houdini's hython (Deadline's
+CommandLine plugin, so any Houdini version), one task for a Simulation,
+else __Frames per Task__ frames each. Submit to Deadline on the Moseng's
+Hassan shelf submits every cache and render of the scene, each cache
+waiting for the caches above it.
 """
 
 
 def _cache_parms():
     g = hou.ParmTemplateGroup()
     g.append(_button("save", "Save to Disk", "save", join=True))
-    g.append(_button("save_background", "Save to Disk in Background", "save_background"))
+    g.append(_button("save_background", "Save to Disk in Background", "save_background", join=True))
+    g.append(_button("submit_deadline", "Submit to Deadline", "submit_deadline", DEADLINE_HELP))
     g.append(hou.ToggleParmTemplate("loadfromdisk", "Load from Disk", default_value=False,
                                     help="Read the cache instead of cooking the input."))
     g.append(hou.SeparatorParmTemplate("sep1"))
@@ -611,6 +628,13 @@ def render_background(node):
         return
     _prepare(node)
     node.node("render").parm("executebackground").pressButton()
+
+
+def submit_deadline(node):
+    if node.evalParm("check") and not scene_check.confirm_render("submitting to Deadline"):
+        return
+    from hassan_hou import deadline
+    deadline.submit([node])
 '''
 
 RENDER_HELP = """= Hassan Render =
@@ -631,13 +655,19 @@ render with its versions; each Name in a version (beauty, fx, …) is a layer.
 
 __Resolution__ comes from the project settings. __Check Scene First__ runs
 Hassan Scene Check before rendering (missing files, frame range, versions).
+
+__Submit to Deadline__ saves the scene and submits a Deadline job that
+renders the same frames, __Frames per Task__ frames a task, with this
+Houdini's hython (Deadline's CommandLine plugin, so any Houdini version).
 """
 
 
 def _render_parms():
     g = hou.ParmTemplateGroup()
     g.append(_button("render", "Render to Disk", "render", join=True))
-    g.append(_button("render_background", "Render to Disk in Background", "render_background"))
+    g.append(_button("render_background", "Render to Disk in Background", "render_background", join=True))
+    g.append(_button("submit_deadline", "Submit to Deadline", "submit_deadline",
+                     "A Deadline job that renders the same frames (this Houdini's hython on each Deadline Worker)."))
     g.append(hou.ToggleParmTemplate("check", "Check Scene First", default_value=True,
                                     help="Run Hassan Scene Check before rendering."))
     g.append(hou.SeparatorParmTemplate("sep1"))

@@ -9,6 +9,7 @@
     <memberTool name="hassan_status"/>
     <memberTool name="hassan_save_version"/>
     <memberTool name="hassan_scene_check"/>
+    <memberTool name="hassan_deadline"/>
     <memberTool name="hassan_from_clipboard"/>
     <memberTool name="hassan_rs_diag"/>
   </toolshelf>
@@ -74,6 +75,23 @@ choice = hou.ui.displayMessage("Hassan Scene Check", buttons=buttons, details=sc
                                details_expanded=True, title="Scene Check")
 if fixable and choice == 0:
     hou.ui.setStatusMessage("Scene Check: %d fixed" % scene_check.fix(fixable))
+]]></script>
+  </tool>
+
+  <!-- ── Deadline ─────────────────────────────────────────────────────────── -->
+  <tool name="hassan_deadline" label="Submit to Deadline" icon="MISC_present">
+    <helpText><![CDATA[Submit every Hassan Cache, Hassan Cache (TOPs) and Hassan Render of the scene to Deadline, a job each.
+
+Caches wait for the caches above them, renders for every cache. Each task runs this Houdini's hython
+(Deadline's CommandLine plugin). A failed job opens a dialog; a finished one tells Moseng's Backpack.
+]]></helpText>
+    <script scriptType="python"><![CDATA[
+from hassan_hou import deadline, messages
+
+try:
+    deadline.submit_scene()
+except Exception as exc:
+    messages.report(exc, deadline.TITLE)
 ]]></script>
   </tool>
 

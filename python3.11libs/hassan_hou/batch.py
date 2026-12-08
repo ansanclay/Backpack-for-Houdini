@@ -152,6 +152,12 @@ def _upstream(node, writers: dict) -> set:
     return seen
 
 
+def caches_above(node, caches: list) -> list:
+    """The nodes of `caches` above `node`."""
+    above = _upstream(node, {_folder_key(folder): n for n in caches for folder in _writes(n)})
+    return [n for n in caches if n.sessionId() in above and n != node]
+
+
 def cache_order(nodes: list) -> list:
     """`nodes` with every cache after the caches above it (sim → mesh →
     VDB), otherwise in scene order."""
@@ -169,7 +175,7 @@ def cache_order(nodes: list) -> list:
     return ordered
 
 
-def _reload_loaders(node) -> None:
+def reload_loaders(node) -> None:
     """Hassan Cache Loads that follow the latest version of what `node`
     wrote read it again."""
     t = hou.nodeType(hou.sopNodeTypeCategory(), "hassan::cache_load")
@@ -211,7 +217,7 @@ def run_task(hip: str, task: str, pattern: str = "*", version_up: bool = False, 
         if task == "caches":
             loaded.append((node, node.evalParm("loadfromdisk")))
             node.parm("loadfromdisk").set(1)
-            _reload_loaders(node)
+            reload_loaders(node)
     for node, value in loaded:
         node.parm("loadfromdisk").set(value)
     if save and version_up and done:

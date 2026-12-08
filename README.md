@@ -103,6 +103,21 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   light), labelled `w02` with what changes in that wedge. **Make Contact Sheet** draws it with an OpenGL
   ROP, framed automatically, into `$RENDER/<name>_wedges/v###/` (a frame, or the cache's range with an
   MP4) — media in Moseng's Backpack
+- **Deadline** (`hassan_hou/deadline.py`), for any Houdini version (Deadline 10.4's own Houdini plugin and
+  submitter stop at 20.5):
+  - **Submit to Deadline** on Hassan Cache, Hassan Cache (TOPs) and Hassan Render, and the **Submit to
+    Deadline** shelf tool for all of them in the scene: a job per node, which Deadline's CommandLine plugin
+    runs with this Houdini's hython (`hython deadline.py --hip … --node …`; the Workers need this Houdini and
+    Moseng's Hassan at the same paths). A Hassan Cache is one task for a Simulation, else Frames per Task
+    frames a task; a Hassan Cache (TOPs) is a task per work item (wedges, Skip Existing); a Hassan Render
+    Frames per Task frames a task. Caches wait for the caches above them (as in Hassan Shot Task) and read
+    them from disk; renders wait for every cache submitted with them. Pool, Group, Priority and Frames per
+    Task are asked at each submission and kept in the scene. The scene is saved first and the tasks load it
+    from disk: save a new version before changing it while its jobs are queued. While Houdini is open the
+    jobs are watched (every 30 s): a failed one opens an error dialog, a finished one tells Moseng's Backpack
+  - **Scheduler** on Hassan Cache (TOPs): This Computer (TOP Local Scheduler) or Deadline (TOP Deadline
+    Scheduler, with Pool / Group / Priority): Save to Disk with TOPs then cooks the work items as a Deadline
+    job while Houdini stays open
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -156,6 +171,22 @@ OpenPBR.outColor ─────────────────────
 
 3. Restart Houdini — the **Moseng's Hassan** shelf tab will appear automatically.
 
+#### Deadline for Houdini 21 / 22
+
+Hassan's own Submit to Deadline needs only the Deadline Client (`deadlinecommand`, `DEADLINE_PATH`). For
+Deadline's own Houdini jobs (the Deadline ROP) and the TOP Deadline Scheduler with a Houdini newer than
+20.5, on the Deadline repository and each artist's machine:
+
+1. `<repository>/custom/plugins/Houdini/`: a copy of `<repository>/plugins/Houdini/` whose `Houdini.param`
+   has `[Houdini21_0_Hython_Executable]` / `[Houdini22_0_Hython_Executable]` (and `…_SimTracker`, in
+   `python3.11libs` / `python3.13libs`) beside `[Houdini20_5_…]`; a custom plugin replaces the stock one
+2. `<repository>/custom/plugins/PDGDeadline/`: from `$HFS/houdini/pdg/plugins/PDGDeadline` of the newest
+   Houdini — only for TOP Deadline Schedulers with Copy Plugin to Working Directory off (by default each
+   cook sends its Houdini's own copy)
+3. `~/houdini22.0/packages/Deadline.json` (as in `houdini20.5`) and
+   `~/houdini22.0/python3.13libs/CallDeadlineCommand.py` (from `<repository>/submission/Houdini/Client/`;
+   `python3.11libs` for 21.0)
+
 ---
 
 ### Shelf Tools
@@ -168,6 +199,7 @@ OpenPBR.outColor ─────────────────────
 | **Hassan Status** | Show current server status |
 | **Save Version** | Save the scene as its next version with a note (shown in the Project Browser) |
 | **Scene Check** | Check the scene (missing files, absolute paths, frame range, …) and fix what can be fixed |
+| **Submit to Deadline** | Every Hassan Cache / Cache (TOPs) / Render of the scene to Deadline, a job each, in dependency order |
 | **Build from Clipboard** | Paste a JSON payload and build a material manually |
 | **RS Node Diag** | List all available Redshift VOP node types — useful for debugging |
 
@@ -206,6 +238,7 @@ Moseng_Hassan/
       thumbnail.py                    # Karma thumbnails (Publish, Library Thumbnails TOP)
       batch.py                        # Shot lists and batch tasks for the TOP HDAs
       backpack.py                     # Notices to a running Moseng's Backpack
+      deadline.py                     # Deadline jobs (CommandLine plugin + hython), and a task's script
       messages.py                     # Errors / warnings as dialogs, the rest in the status bar
       cache_tops.py                   # Hassan Cache (TOPs): work items, wedges, the job
       wedge_compare.py                # Hassan Wedge Compare: grid, labels, contact sheet
@@ -328,6 +361,19 @@ MIT
   정면; Packed Disk Primitive라 무거운 캐시도 가벼움) `w02`와 그 웨지에서 바뀌는 값으로 라벨을 붙입니다.
   **Make Contact Sheet**는 자동으로 잡은 카메라로 OpenGL ROP를 돌려 `$RENDER/<이름>_wedges/v###/`에 씁니다(한 프레임,
   또는 캐시의 프레임 범위 + MP4) — Moseng's Backpack에 미디어로 표시
+- **Deadline**(`hassan_hou/deadline.py`), Houdini 버전에 상관없이(Deadline 10.4의 Houdini 플러그인·서브미터는
+  20.5까지만 지원):
+  - Hassan Cache, Hassan Cache (TOPs), Hassan Render의 **Submit to Deadline** 버튼과 씬의 모든 노드를 보내는
+    **Submit to Deadline** 셸프 도구: 노드마다 잡 하나. Deadline의 CommandLine 플러그인이 지금 Houdini의 hython으로
+    실행(`hython deadline.py --hip … --node …`; 워커에도 같은 경로에 같은 Houdini와 Moseng's Hassan 필요).
+    Hassan Cache는 Simulation이면 태스크 하나, 아니면 Frames per Task 프레임씩; Hassan Cache (TOPs)는 워크
+    아이템마다 태스크(웨지, Skip Existing 반영); Hassan Render는 Frames per Task 프레임씩. 캐시는 위쪽 캐시를
+    기다렸다가(Hassan Shot Task와 같은 의존 순서) 디스크에서 읽고, 렌더는 함께 보낸 모든 캐시를 기다립니다.
+    Pool, Group, Priority, Frames per Task는 보낼 때마다 묻고 씬에 기억. 씬을 먼저 저장하고 태스크는 디스크의
+    씬을 열므로, 잡이 대기 중일 때 씬을 고치려면 새 버전으로 저장하세요. Houdini가 열려 있는 동안 잡을 30초마다
+    확인해 실패하면 오류 팝업, 끝나면 Moseng's Backpack에 알림
+  - Hassan Cache (TOPs)의 **Scheduler**: This Computer(TOP Local Scheduler) 또는 Deadline(TOP Deadline Scheduler,
+    Pool / Group / Priority): Save to Disk with TOPs가 워크 아이템을 Deadline 잡으로 쿡(Houdini는 열어 둔 채)
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다
@@ -378,6 +424,21 @@ OpenPBR.outColor ─────────────────────
 
 3. Houdini 재시작 — **Moseng's Hassan** 셸프 탭이 자동으로 나타납니다.
 
+#### Houdini 21 / 22용 Deadline
+
+Hassan의 Submit to Deadline은 Deadline Client(`deadlinecommand`, `DEADLINE_PATH`)만 있으면 됩니다. 20.5보다 새
+Houdini에서 Deadline 자체 Houdini 잡(Deadline ROP)과 TOP Deadline Scheduler를 쓰려면 Deadline 저장소와 각 작업자
+PC에:
+
+1. `<저장소>/custom/plugins/Houdini/`: `<저장소>/plugins/Houdini/` 복사본, `Houdini.param`에 `[Houdini20_5_…]` 옆으로
+   `[Houdini21_0_Hython_Executable]` / `[Houdini22_0_Hython_Executable]`(그리고 `python3.11libs` / `python3.13libs`의
+   `…_SimTracker`) 추가. custom 플러그인이 기본 플러그인을 대신합니다
+2. `<저장소>/custom/plugins/PDGDeadline/`: 가장 새 Houdini의 `$HFS/houdini/pdg/plugins/PDGDeadline` — TOP Deadline
+   Scheduler의 Copy Plugin to Working Directory를 끈 경우에만 필요(기본값은 쿡마다 그 Houdini의 플러그인을 함께 보냄)
+3. `~/houdini22.0/packages/Deadline.json`(`houdini20.5`의 것과 같게)과
+   `~/houdini22.0/python3.13libs/CallDeadlineCommand.py`(`<저장소>/submission/Houdini/Client/`에서; 21.0은
+   `python3.11libs`)
+
 ---
 
 ### 셸프 도구
@@ -390,6 +451,7 @@ OpenPBR.outColor ─────────────────────
 | **Hassan Status** | 현재 서버 상태 표시 |
 | **Save Version** | 메모와 함께 다음 버전으로 저장 (Project Browser에 표시) |
 | **Scene Check** | 씬 점검(없는 파일, 절대 경로, 프레임 범위 등)과 자동 수정 |
+| **Submit to Deadline** | 씬의 모든 Hassan Cache / Cache (TOPs) / Render를 노드마다 Deadline 잡으로, 의존 순서대로 |
 | **Build from Clipboard** | JSON 페이로드를 붙여넣어 수동으로 머티리얼 빌드 |
 | **RS Node Diag** | 사용 가능한 Redshift VOP 노드 타입 목록 표시 — 디버깅에 유용 |
 
