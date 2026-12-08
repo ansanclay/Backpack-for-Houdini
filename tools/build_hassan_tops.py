@@ -4,6 +4,7 @@
     otls/hassan_shot_task.hda           TOP "Hassan Shot Task"           (hassan::shot_task)
     otls/hassan_library_thumbnails.hda  TOP "Hassan Library Thumbnails"  (hassan::library_thumbnails)
     otls/hassan_cache_tops.hda          SOP "Hassan Cache (TOPs)"        (hassan::cache_tops)
+    otls/hassan_wedge_linker.hda        SOP "Hassan Wedge Linker"        (hassan::wedge_linker)
 
     hython tools/build_hassan_tops.py [name ...]
 
@@ -17,7 +18,8 @@ Hassan Flipbooks (hassan_hou/batch.py). Hassan Library Thumbnails renders
 a Karma thumbnail for every 3D asset folder of the Backpack library that
 has none (hassan_hou/thumbnail.py). Hassan Cache (TOPs) is a Hassan Cache
 that cooks through its own TOP network: frames in parallel, or a
-simulation per wedge (hassan_hou/cache_tops.py).
+simulation per wedge (hassan_hou/cache_tops.py). Hassan Wedge Linker
+gives a value per wedge of a Hassan Cache (TOPs) and links parameters to it.
 """
 
 import os
@@ -340,6 +342,9 @@ __Start__ in the first wedge to its __End__ in the last. In expressions,
 `ch("<this node>/wedge_index")` is the wedge being written (-1 otherwise).
 __Load from Disk__ reads __Load Wedge__.
 
+For values that are not a straight line (a list: seeds `5 7 11`), or to
+link many parameters at once, put a __Hassan Wedge Linker__ above the cache.
+
 __Version Up__ picks a version free in every wedge. Hassan Shot Task
 (Save Caches) saves these nodes too, one work item after another.
 """
@@ -448,11 +453,193 @@ def build_cache_tops() -> str:
     return path
 
 
+# ── Hassan Wedge Linker ───────────────────────────────────────────────────────
+
+# The wedge of the linked Hassan Cache (TOPs): the one being written, else
+# its Load Wedge; 0 with no cache or Wedge off.
+LINKER_INDEX = ('if(strlen(chs("cache")) == 0, 0, if(ch(chs("cache") + "/wedge") == 0, 0, '
+                'if(ch(chs("cache") + "/wedge_index") >= 0, ch(chs("cache") + "/wedge_index"), '
+                'ch(chs("cache") + "/load_wedge"))))')
+LINKER_COUNT = 'if(strlen(chs("cache")) == 0, 1, max(ch(chs("cache") + "/wedgecount"), 1))'
+LINKER_T = 'if(ch("count") > 1, clamp(ch("index"), 0, ch("count") - 1) / (ch("count") - 1), 0)'
+LINKER_VALUE = ('if(ch("mode#") == 1, atof(arg(chs("values#"), ch("index") % max(argc(chs("values#")), 1))), '
+                'ch("start#") + (ch("end#") - ch("start#")) * ch("t"))')
+
+LINKER_VEX = r"""
+// Hassan Wedge Linker: the wedge's values as detail attributes.
+int count = chi("../channels");
+for (int i = 1; i <= count; i++) {
+    string s = itoa(i);
+    string name = chs("../name" + s);
+    float value = ch("../value" + s);
+    if (name != "") setdetailattrib(0, name, value, "set");
+}
+setdetailattrib(0, "wedgeindex", chi("../index"), "set");
+"""
+
+LINKER_MODULE = """def _status(message, warning=False):
+    if hou.isUIAvailable():
+        hou.ui.setStatusMessage("Hassan Wedge Linker: " + message,
+                                hou.severityType.Warning if warning else hou.severityType.Message)
+    else:
+        print("Hassan Wedge Linker: " + message)
+
+
+def _is_cache(n):
+    return n.type().name().startswith("hassan::cache_tops")
+
+
+def cache(node):
+    path = node.evalParm("cache")
+    return node.node(path) if path else None
+
+
+def find_cache(node):
+    \"\"\"The Hassan Cache (TOPs) below this node, else the only one beside it.\"\"\"
+    seen, todo = set(), list(node.outputs())
+    while todo:
+        n = todo.pop(0)
+        if n.sessionId() in seen:
+            continue
+        seen.add(n.sessionId())
+        if _is_cache(n):
+            node.parm("cache").set(node.relativePathTo(n))
+            return n
+        todo.extend(n.outputs())
+    found = [n for n in node.parent().children() if _is_cache(n)]
+    if len(found) == 1:
+        node.parm("cache").set(node.relativePathTo(found[0]))
+        return found[0]
+    return None
+
+
+def link(node):
+    \"\"\"Each channel's Parameters read its value (channel references).\"\"\"
+    done, missing = [], []
+    for i in range(1, node.evalParm("channels") + 1):
+        for path in node.evalParm("parms%d" % i).split():
+            parm = node.parm(path) or hou.parm(path)
+            if parm is None:
+                missing.append(path)
+                continue
+            parm.setExpression('ch("%s/value%d")' % (parm.node().relativePathTo(node), i), hou.exprLanguage.Hscript)
+            done.append(parm.path())
+    message = "linked %d parameters" % len(done)
+    if missing:
+        message += "; not found: " + ", ".join(missing)
+    _status(message, bool(missing))
+    return done
+
+
+def info(node):
+    c = cache(node)
+    if c is None:
+        return "No Hassan Cache (TOPs): pick one or Find Cache"
+    if not _is_cache(c):
+        return "%s is not a Hassan Cache (TOPs)" % c.name()
+    if not c.evalParm("wedge"):
+        return "Wedge is off on %s: every value is the first wedge's" % c.name()
+    writing = c.evalParm("wedge_index") >= 0
+    return "w%02d of %d wedges (%s)" % (node.evalParm("index"), c.evalParm("wedgecount"),
+                                         "being written" if writing else "%s's Load Wedge" % c.name())
+"""
+
+LINKER_ON_CREATED = """node = kwargs["node"]
+node.hdaModule().find_cache(node)
+"""
+
+LINKER_HELP = """= Hassan Wedge Linker =
+
+#type: node
+#context: sop
+#internal: hassan::wedge_linker
+
+\"\"\"A value per wedge of a Hassan Cache (TOPs), linked to any parameters.\"\"\"
+
+Reads the wedge of a __Hassan Cache (TOPs)__ (found below this node when
+it is created, or __Find Cache__): the one being written, otherwise the
+cache's __Load Wedge__, so changing Load Wedge previews a wedge here too.
+
+Each __Channel__ gives a value for that wedge:
+
+Start to End:
+    Goes from __Start__ (first wedge) to __End__ (last wedge).
+List:
+    One of the __Values__ per wedge, in order (`5 7 11`; repeats when there
+    are more wedges).
+
+__Link Parameters__ makes every parameter in a channel's __Parameters__
+(paths relative to this node or absolute, separated by spaces:
+`../popforce1/amplitude ../sim/seed`) read the channel's value with a
+channel reference. Or reference it yourself: `ch("../wedge_linker1/value1")`.
+
+The geometry passes through with the values as detail attributes
+(`f@<name>`) and `i@wedgeindex`.
+
+Turn __Wedge__ on and set __Wedges__ on the cache; the cache writes each
+wedge as its own product.
+"""
+
+
+def _linker_parms():
+    g = hou.ParmTemplateGroup()
+    g.append(hou.StringParmTemplate("cache", "Hassan Cache (TOPs)", 1, string_type=hou.stringParmType.NodeReference,
+                                    tags={"opfilter": "!!SOP!!", "oprelative": "."},
+                                    help="Whose wedge to follow."))
+    g.append(_button("find_cache", "Find Cache", "find_cache",
+                     "The Hassan Cache (TOPs) below this node, else the only one beside it.", join=True))
+    g.append(_button("link", "Link Parameters", "link",
+                     "Make every channel's Parameters read its value."))
+    g.append(_p(hou.StringParmTemplate, "info", "Wedge", 1, default_expression=("hou.phm().info(hou.pwd())",),
+                default_expression_language=(hou.scriptLanguage.Python,), disable_when=READ_ONLY))
+    channels = hou.FolderParmTemplate("channels", "Channels", folder_type=hou.folderType.MultiparmBlock,
+                                      default_value=1)
+    channels.addParmTemplate(hou.StringParmTemplate("name#", "Name", 1, default_value=("value#",),
+                                                    help="The detail attribute with this channel's value."))
+    channels.addParmTemplate(hou.MenuParmTemplate("mode#", "Values", ("range", "list"), ("Start to End", "List")))
+    channels.addParmTemplate(_p(hou.FloatParmTemplate, "start#", "Start", 1, default_value=(0,),
+                                hide_when="{ mode# == list }", help="The first wedge's value."))
+    channels.addParmTemplate(_p(hou.FloatParmTemplate, "end#", "End", 1, default_value=(1,),
+                                hide_when="{ mode# == list }", help="The last wedge's value."))
+    channels.addParmTemplate(_p(hou.StringParmTemplate, "values#", "Values", 1, default_value=("0 1 2",),
+                                hide_when="{ mode# == range }",
+                                help="A value per wedge, separated by spaces (repeats when there are more wedges)."))
+    channels.addParmTemplate(_p(hou.FloatParmTemplate, "value#", "Value", 1, default_expression=(LINKER_VALUE,),
+                                default_expression_language=(hou.scriptLanguage.Hscript,), disable_when=READ_ONLY,
+                                help="This wedge's value: ch(\"<this node>/value#\")."))
+    channels.addParmTemplate(hou.StringParmTemplate("parms#", "Parameters", 1,
+                                                    help="Parameter paths that Link Parameters links to the value "
+                                                         "(relative to this node or absolute, separated by spaces)."))
+    g.append(channels)
+    for name, label, expr, cls in (("index", "Wedge Index", LINKER_INDEX, hou.IntParmTemplate),
+                                   ("count", "Wedge Count", LINKER_COUNT, hou.IntParmTemplate),
+                                   ("t", "Wedge Position", LINKER_T, hou.FloatParmTemplate)):
+        g.append(_p(cls, name, label, 1, default_expression=(expr,),
+                    default_expression_language=(hou.scriptLanguage.Hscript,), hide_when=READ_ONLY))
+    return g
+
+
+def build_wedge_linker() -> str:
+    geo = hou.node("/obj").createNode("geo", "build_hassan_wedge_linker")
+    sub = geo.createNode("subnet", "hassan_wedge_linker")
+    attribs = sub.createNode("attribwrangle", "attributes")
+    attribs.parm("class").set("detail")
+    attribs.parm("snippet").set(LINKER_VEX.strip() + "\n")
+    attribs.setInput(0, sub.indirectInputs()[0])
+    sub.createNode("output", "output0").setInput(0, attribs)
+    sub.layoutChildren()
+    path = _asset(sub, "hassan::wedge_linker", "hassan_wedge_linker.hda", "Hassan Wedge Linker", "TOP_wedge",
+                  _linker_parms(), LINKER_MODULE, LINKER_HELP, LINKER_ON_CREATED, (0, 1))
+    geo.destroy()
+    return path
+
+
 BUILDERS = {
     "shots": build_shots,
     "shot_task": build_shot_task,
     "library_thumbnails": build_library_thumbnails,
     "cache_tops": build_cache_tops,
+    "wedge_linker": build_wedge_linker,
 }
 
 if __name__ == "__main__":
