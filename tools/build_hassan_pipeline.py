@@ -806,9 +806,8 @@ def build_publish() -> str:
 # ── Hassan Flipbook ───────────────────────────────────────────────────────────
 
 FLIPBOOK_MODULE = '''import os
-import subprocess
 
-from hassan_hou import project
+from hassan_hou import media, project
 
 node_label = "Hassan Flipbook"
 _VFMT = "v%03d"
@@ -842,20 +841,10 @@ def make_movie(node):
     frames = _range(node)
     if frames is None:
         return None
-    folder = os.path.dirname(node.evalParm("output"))
-    name = node.evalParm("name")
-    ffmpeg = hou.text.expandString("$HFS/bin/hffmpeg")
-    movie = os.path.join(folder, name + ".mp4")
-    base = [ffmpeg, "-y", "-loglevel", "error", "-framerate", "%g" % hou.fps(), "-start_number", str(frames[0]),
-            "-i", os.path.join(folder, name + ".%04d.jpg"), "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]
-    # Houdini's hffmpeg has OpenH264 (no x264); a system ffmpeg build may have x264.
-    for codec in (["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"],
-                  ["-c:v", "libopenh264", "-pix_fmt", "yuv420p", "-b:v", "12M"],
-                  ["-c:v", "mpeg4", "-q:v", "3"]):
-        if subprocess.run(base + codec + [movie], capture_output=True).returncode == 0:
-            return movie
-    _status("could not make the movie (hffmpeg)", True)
-    return None
+    movie = media.make_movie(os.path.dirname(node.evalParm("output")), node.evalParm("name"), frames[0])
+    if movie is None:
+        _status("could not make the movie (hffmpeg)", True)
+    return movie
 
 
 def run(node):

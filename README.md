@@ -87,6 +87,12 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   list (`5 7 11`) or is random (with a seed); **Link Parameters** channel-references the listed parameters
   or tuples to it (`ch("../wedge_linker1/value1")`), and the geometry gets the values as detail attributes
   plus `i@wedgeindex`
+- **Hassan Wedge Compare** SOP (`otls/hassan_wedge_compare.hda`, `hython tools/build_hassan_tops.py
+  wedge_compare`; `hassan_hou/wedge_compare.py`): every wedge of a Hassan Cache (TOPs) at the current frame,
+  side by side on a grid (on the ground or facing the front; Packed Disk Primitives, so heavy caches stay
+  light), labelled `w02` with what changes in that wedge. **Make Contact Sheet** draws it with an OpenGL
+  ROP, framed automatically, into `$RENDER/<name>_wedges/v###/` (a frame, or the cache's range with an
+  MP4) — media in Moseng's Backpack
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -190,6 +196,8 @@ Moseng_Hassan/
       thumbnail.py                    # Karma thumbnails (Publish, Library Thumbnails TOP)
       batch.py                        # Shot lists and batch tasks for the TOP HDAs
       cache_tops.py                   # Hassan Cache (TOPs): work items, wedges, the job
+      wedge_compare.py                # Hassan Wedge Compare: grid, labels, contact sheet
+      media.py                        # MP4s from frame sequences (hffmpeg)
       protocol.py                     # Wire protocol helpers
 ```
 
@@ -295,6 +303,11 @@ MIT
   Hassan Cache (TOPs)의 웨지마다 값을 줍니다 — 쓰고 있는 웨지, 아니면 캐시의 Load Wedge(그래서 미리보기도 됨).
   채널(Float 또는 Vector)마다 Start → End, 목록(`5 7 11`), 랜덤(시드) 중에서 고르고, **Link Parameters**로 적어
   둔 파라미터·튜플을 채널 참조로 연결(`ch("../wedge_linker1/value1")`). 지오메트리에는 값이 디테일 속성으로, `i@wedgeindex`와 함께 붙습니다
+- **Hassan Wedge Compare** SOP(`otls/hassan_wedge_compare.hda`, `hython tools/build_hassan_tops.py wedge_compare`;
+  `hassan_hou/wedge_compare.py`): Hassan Cache (TOPs)의 모든 웨지를 현재 프레임에서 격자로 나란히 놓고(바닥 또는
+  정면; Packed Disk Primitive라 무거운 캐시도 가벼움) `w02`와 그 웨지에서 바뀌는 값으로 라벨을 붙입니다.
+  **Make Contact Sheet**는 자동으로 잡은 카메라로 OpenGL ROP를 돌려 `$RENDER/<이름>_wedges/v###/`에 씁니다(한 프레임,
+  또는 캐시의 프레임 범위 + MP4) — Moseng's Backpack에 미디어로 표시
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다

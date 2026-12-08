@@ -700,12 +700,129 @@ def build_wedge_linker() -> str:
     return path
 
 
+# ── Hassan Wedge Compare ──────────────────────────────────────────────────────
+
+COMPARE_CODE = '''from hassan_hou import wedge_compare
+
+wedge_compare.cook(hou.pwd())
+'''
+
+COMPARE_MODULE = '''import os
+
+from hassan_hou import project, wedge_compare
+
+
+def _status(message, warning=False):
+    if hou.isUIAvailable():
+        hou.ui.setStatusMessage("Hassan Wedge Compare: " + message,
+                                hou.severityType.Warning if warning else hou.severityType.Message)
+    else:
+        print("Hassan Wedge Compare: " + message)
+
+
+def find_cache(node):
+    if wedge_compare.find_cache(node) is None:
+        _status("no Hassan Cache (TOPs) beside this node", True)
+
+
+def contact_sheet(node):
+    """Draw the wedges into the shot's render folder (versioned, with an MP4)."""
+    folder = wedge_compare.contact_sheet(node)
+    _status("wrote " + folder)
+    return folder
+
+
+def open_folder(node):
+    project.open_folder(wedge_compare.sheet_folder(node))
+
+
+def status(node):
+    return wedge_compare.status(node)
+'''
+
+COMPARE_ON_CREATED = """node = kwargs["node"]
+node.hdaModule().wedge_compare.find_cache(node)
+"""
+
+COMPARE_HELP = """= Hassan Wedge Compare =
+
+#type: node
+#context: sop
+#internal: hassan::wedge_compare
+
+\"\"\"The wedges of a Hassan Cache (TOPs) side by side, labelled, and a contact sheet of them.\"\"\"
+
+Loads each wedge's file of a __Hassan Cache (TOPs)__ at the current frame
+(as a Packed Disk Primitive, so heavy caches stay light) and lays them out
+on a grid — on the ground (labels lying in front of each wedge), or
+facing the front (labels below) — labelled `w02` and, with __Show Values__,
+what changes in that wedge (its Wedge Parameters and Hassan Wedge Linker
+channels). `i@wedge` holds each wedge's number; the labels are in the
+`labels` group. __Status__ tells which wedges are not on disk at this frame.
+
+__Wedges__ picks which: `*` for all, or numbers and ranges (`0-3 5`).
+
+__Make Contact Sheet__ draws the grid with an OpenGL ROP (framed
+automatically) into `<Render Folder>/<cache name>_wedges/v###/` — the
+current frame, or the cache's frame range with an MP4 — which Moseng's
+Backpack lists as media with its versions.
+"""
+
+
+def _compare_parms():
+    g = hou.ParmTemplateGroup()
+    g.append(hou.StringParmTemplate("cache", "Hassan Cache (TOPs)", 1, string_type=hou.stringParmType.NodeReference,
+                                    tags={"opfilter": "!!SOP!!", "oprelative": "."}))
+    g.append(_button("find_cache", "Find Cache", "find_cache", "The first Hassan Cache (TOPs) beside this node."))
+    g.append(hou.StringParmTemplate("wedges", "Wedges", 1, default_value=("*",),
+                                    help="* for all, or numbers and ranges: 0-3 5."))
+    g.append(_p(hou.StringParmTemplate, "status", "Status", 1, default_expression=("hou.phm().status(hou.pwd())",),
+                default_expression_language=(hou.scriptLanguage.Python,), disable_when=READ_ONLY))
+    g.append(hou.MenuParmTemplate("layout", "Layout", ("xz", "xy"), ("Grid on the Ground", "Grid Facing the Front")))
+    g.append(hou.IntParmTemplate("columns", "Columns", 1, default_value=(0,), min=0, max=10,
+                                 help="0: as square as it gets."))
+    g.append(hou.FloatParmTemplate("spacing", "Spacing", 1, default_value=(1.25,), min=1, max=3,
+                                   help="Cell size, times the largest wedge."))
+    g.append(hou.ToggleParmTemplate("labels", "Labels", default_value=True))
+    g.append(_p(hou.ToggleParmTemplate, "label_values", "Show Values", default_value=True,
+                disable_when="{ labels == 0 }", help="What changes in each wedge, under its number."))
+    g.append(_p(hou.FloatParmTemplate, "labelsize", "Label Size", 1, default_value=(0.08,), min=0.01, max=0.5,
+                disable_when="{ labels == 0 }", help="Text height, times the largest wedge."))
+    g.append(hou.SeparatorParmTemplate("sep1"))
+    g.append(_button("contact_sheet", "Make Contact Sheet", "contact_sheet",
+                     "Draw the grid into <Render Folder>/<cache name>_wedges/v###/.", join=True))
+    g.append(_button("open_folder", "Open Folder", "open_folder"))
+    g.append(hou.MenuParmTemplate("sheet_range", "Frames", ("current", "range"),
+                                  ("Current Frame", "The Cache's Frame Range")))
+    g.append(hou.IntParmTemplate("res", "Resolution", 2, default_value=(1920, 1080),
+                                 naming_scheme=hou.parmNamingScheme.Base1))
+    g.append(_p(hou.ToggleParmTemplate, "movie", "Make Movie (MP4)", default_value=True,
+                disable_when="{ sheet_range == current }"))
+    g.append(_p(hou.FloatParmTemplate, "frame", "Frame", 1, default_expression=("$F",),
+                default_expression_language=(hou.scriptLanguage.Hscript,), hide_when=READ_ONLY))
+    return g
+
+
+def build_wedge_compare() -> str:
+    geo = hou.node("/obj").createNode("geo", "build_hassan_wedge_compare")
+    sub = geo.createNode("subnet", "hassan_wedge_compare")
+    py = sub.createNode("python", "compare")
+    py.parm("python").set(COMPARE_CODE)
+    sub.createNode("output", "output0").setInput(0, py)
+    sub.layoutChildren()
+    path = _asset(sub, "hassan::wedge_compare", "hassan_wedge_compare.hda", "Hassan Wedge Compare", "SOP_merge",
+                  _compare_parms(), COMPARE_MODULE, COMPARE_HELP, COMPARE_ON_CREATED, (0, 0))
+    geo.destroy()
+    return path
+
+
 BUILDERS = {
     "shots": build_shots,
     "shot_task": build_shot_task,
     "library_thumbnails": build_library_thumbnails,
     "cache_tops": build_cache_tops,
     "wedge_linker": build_wedge_linker,
+    "wedge_compare": build_wedge_compare,
 }
 
 if __name__ == "__main__":
