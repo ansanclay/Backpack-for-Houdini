@@ -12,13 +12,16 @@ check() returns Issues: what is wrong, where, and — for some — a fix:
   * a file parameter points outside the project and the library
   * a File Cache writes without a version
   * a Hassan Render's output version already exists (would be overwritten)
+  * a Hassan Cache (TOPs) writes Frames in Parallel below a simulation
+    (each work item would start it over), or wedges with nothing changing
+    per wedge; a Hassan Wedge Linker follows no Hassan Cache (TOPs)
 """
 
 import os
 
 import hou
 
-from hassan_hou import project
+from hassan_hou import cache_tops, project
 
 ERROR, WARNING, INFO = "error", "warning", "info"
 _MARK = {ERROR: "✖", WARNING: "⚠", INFO: "ℹ"}
@@ -116,6 +119,72 @@ def _file_issues(issues: list, job: str, library: str) -> None:
                 issues.append(Issue(ERROR, "%s: file not found: %s" % (parm.name(), path), node))
 
 
+# SOPs that simulate (besides every "*solver*" type).
+_SIM_TYPES = ("dopnet", "dopimport", "dopimportfield", "dopimportrecords", "dopio", "popnet")
+
+
+def _is_sim(node) -> bool:
+    base = node.type().nameComponents()[2].lower()
+    return "solver" in base or base in _SIM_TYPES
+
+
+def _upstream_sim(node):
+    """The first simulation above `node` that is not read back from disk:
+    through inputs and Object Merges; a cache with Load from Disk stops
+    the search there."""
+    seen, todo = set(), list(node.inputs())
+    while todo:
+        n = todo.pop(0)
+        if n is None or n.sessionId() in seen:
+            continue
+        seen.add(n.sessionId())
+        if n.parm("loadfromdisk") is not None and n.evalParm("loadfromdisk"):
+            continue
+        if _is_sim(n) or (n.children() and any(_is_sim(c) for c in n.allSubChildren())):
+            return n
+        if n.type().name() == "object_merge":
+            for i in range(1, n.evalParm("numobj") + 1):
+                path = n.evalParm("objpath%d" % i)
+                target = n.node(path) if path else None
+                if target is not None and target.type().category() == hou.objNodeTypeCategory():
+                    target = target.displayNode()
+                todo.append(target)
+        todo.extend(n.inputs())
+    return None
+
+
+def _wedge_varies(node) -> bool:
+    """Something changes per wedge of a Hassan Cache (TOPs): a Wedge
+    Parameter, a Hassan Wedge Linker, or an expression on its wedge_index."""
+    if any(node.evalParm("wedgeparm%d" % i).strip() for i in range(1, node.evalParm("wedgeparms") + 1)):
+        return True
+    if cache_tops.linkers(node):
+        return True
+    inside = node.path() + "/"
+    return any(p.node() != node and not p.node().path().startswith(inside)
+               for p in node.parm("wedge_index").parmsReferencingThis())
+
+
+def _tops_issues(issues: list, node) -> None:
+    name = node.type().name()
+    if name.startswith("hassan::cache_tops"):
+        if node.parm("mode").evalAsString() == "frames":
+            sim = _upstream_sim(node)
+            if sim is not None:
+                issues.append(Issue(WARNING, "Frames in Parallel below a simulation (%s): each work item would start "
+                                             "it over; use Simulation" % sim.path(), node,
+                                    lambda n=node: n.parm("mode").set("sim")))
+        if node.evalParm("wedge") and not _wedge_varies(node):
+            issues.append(Issue(WARNING, "Wedge is on but nothing changes per wedge (no Wedge Parameter, Hassan "
+                                         "Wedge Linker or wedge_index expression)", node))
+    elif name.startswith("hassan::wedge_linker"):
+        path = node.evalParm("cache")
+        target = node.node(path) if path else None
+        if target is None or not target.type().name().startswith("hassan::cache_tops"):
+            issues.append(Issue(WARNING, "Hassan Wedge Linker follows no Hassan Cache (TOPs)", node,
+                                lambda n=node: n.hdaModule().find_cache(n)))
+
+
 def check() -> list:
     """Every issue of the open scene, errors first."""
     issues = []
@@ -157,6 +226,8 @@ def check() -> list:
                 issues.append(Issue(WARNING, "%s exists and would be overwritten (Version Up)"
                                     % os.path.basename(folder), node,
                                     lambda n=node: n.hdaModule().version_up(n)))
+        else:
+            _tops_issues(issues, node)
     order = {ERROR: 0, WARNING: 1, INFO: 2}
     issues.sort(key=lambda i: order[i.severity])
     return issues

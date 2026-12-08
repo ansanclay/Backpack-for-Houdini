@@ -78,22 +78,47 @@ def restore(saved: list) -> None:
             parm.set(value)
 
 
-def _ranges(node) -> list:
-    """(start, end, inc) per work item of one wedge."""
+def output_path(node, wedge: int, frame: float) -> str:
+    """The file that wedge `wedge` (-1: none) writes at `frame` — the
+    node's Output File for that wedge and frame."""
+    name = node.evalParm("name")
+    suffix = "_w%02d" % wedge if wedge >= 0 and wedging(node) else ""
+    version = node.evalParm("version")
+    frame_part = "" if node.evalParm("mode") == SINGLE else ".%04d" % int(round(frame))
+    return "%s/%s%s/v%d/%s%s_v%d%s%s" % (node.evalParm("cache_dir"), name, suffix, version, name, suffix, version,
+                                         frame_part, node.parm("filetype").evalAsString())
+
+
+def _ranges(node, wedge: int) -> list:
+    """(start, end, inc) per work item of one wedge. With Skip Existing,
+    frames already on disk are left out (Simulation: the whole wedge when
+    every frame is there)."""
     mode = node.evalParm("mode")
+    skip = node.evalParm("skipexisting")
     if mode == SINGLE:
-        return [(hou.frame(), hou.frame(), 1.0)]
+        f = hou.frame()
+        return [] if skip and os.path.exists(output_path(node, wedge, f)) else [(f, f, 1.0)]
     start, end, inc = node.evalParmTuple("f")
     inc = inc if inc > 0 else 1.0
-    if mode == SIMULATION:
-        return [(start, end, inc)]
     frames = []
     f = start
     while f <= end + 1e-6:
         frames.append(f)
         f += inc
+    todo = [f for f in frames if not os.path.exists(output_path(node, wedge, f))] if skip else frames
+    if mode == SIMULATION:
+        return [(start, end, inc)] if todo else []
+    # Runs of consecutive frames, at most Frames per Task long.
     per = max(1, node.evalParm("batch"))
-    return [(chunk[0], chunk[-1], inc) for chunk in (frames[i:i + per] for i in range(0, len(frames), per))]
+    out, run = [], []
+    for f in todo:
+        if run and (abs(f - run[-1] - inc) > 1e-6 or len(run) == per):
+            out.append((run[0], run[-1], inc))
+            run = []
+        run.append(f)
+    if run:
+        out.append((run[0], run[-1], inc))
+    return out
 
 
 def items(node) -> list:
@@ -102,7 +127,76 @@ def items(node) -> list:
     wedges = range(node.evalParm("wedgecount")) if wedging(node) else [-1]
     return [{"hip": hip, "node": node.path(), "wedge": w, "start": a, "end": b, "inc": c,
              "label": ("w%02d " % w if w >= 0 else "") + ("%g" % a if a == b else "%g-%g" % (a, b))}
-            for w in wedges for a, b, c in _ranges(node)]
+            for w in wedges for a, b, c in _ranges(node, w)]
+
+
+# ── Wedge Linkers ──────────────────────────────────────────────────────────────
+
+def linkers(node) -> list:
+    """The Hassan Wedge Linkers that follow `node`."""
+    t = hou.nodeType(hou.sopNodeTypeCategory(), "hassan::wedge_linker")
+    if t is None:
+        return []
+    out = []
+    for n in t.instances():
+        path = n.evalParm("cache")
+        if path and n.node(path) == node:
+            out.append(n)
+    return out
+
+
+def _atof(text: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
+
+
+def _rand(x: float) -> float:
+    """HScript's rand(), which the Linker's Random values use."""
+    return hou.hscriptExpression("rand(%r)" % x)
+
+
+def linker_values(linker, index: int, count: int) -> dict:
+    """{channel name: value} of a Hassan Wedge Linker for wedge `index` of
+    `count` (what its Value parameters show for that wedge)."""
+    t = min(max(index, 0), count - 1) / (count - 1) if count > 1 else 0.0
+    out = {}
+    for i in range(1, linker.evalParm("channels") + 1):
+        name = linker.evalParm("name%d" % i)
+        if not name:
+            continue
+        mode = linker.parm("mode%d" % i).evalAsString()
+        vector = linker.parm("type%d" % i).evalAsString() == "vector"
+        size = 3 if vector else 1
+        if mode == "list":
+            values = [_atof(v) for v in linker.evalParm("values%d" % i).split()]
+            k = (index % max(len(values) // size, 1)) * size
+            value = [values[k + c] if k + c < len(values) else 0.0 for c in range(size)]
+        else:
+            if vector:
+                a, b = linker.evalParmTuple("vstart%d" % i), linker.evalParmTuple("vend%d" % i)
+            else:
+                a, b = (linker.evalParm("start%d" % i),), (linker.evalParm("end%d" % i),)
+            if mode == "random":
+                seed = linker.evalParm("seed%d" % i)
+                f = [_rand(index * 7.31 + seed * 101.3 + 0.17 + c * 13.7) for c in range(size)]
+            else:
+                f = [t] * size
+            value = [a[c] + (b[c] - a[c]) * f[c] for c in range(size)]
+        out[name] = value if vector else value[0]
+    return out
+
+
+def wedge_record(node, index: int) -> dict:
+    """What changes in wedge `index`: {parameter / channel name: value},
+    from the node's Wedge Parameters and the Linkers that follow it."""
+    values = {}
+    for parm, value in wedge_values(node, index):
+        values[parm.name()] = value
+    for linker in linkers(node):
+        values.update(linker_values(linker, index, node.evalParm("wedgecount")))
+    return values
 
 
 def product_folders(node) -> list:

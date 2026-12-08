@@ -329,7 +329,8 @@ Single Frame:
     One file per wedge, at the current frame.
 
 __Processes__ is how many work items run at once (the TOP Local Scheduler's
-slots). __Show TOP Network__ opens the network with the work items and
+slots). __Skip Existing__ leaves out frames already on disk (Simulation:
+wedges with every frame on disk), to finish a cache that stopped. __Show TOP Network__ opens the network with the work items and
 their logs; __Cancel__ stops the cook. __Save to Disk Here__ writes the same
 files in this Houdini, one after another, without TOPs.
 
@@ -390,6 +391,9 @@ def _cache_tops_parms():
                                   help="How many work items run at once."))
     g.append(_p(hou.IntParmTemplate, "maxprocs", "Slots", 1, default_value=(2,), min=1, max=32, min_is_strict=True,
                 hide_when="{ maxprocsmenu != 1 }"))
+    g.append(hou.ToggleParmTemplate("skipexisting", "Skip Existing", default_value=False,
+                                    help="Leave out frames already on disk (Simulation: wedges with every frame "
+                                         "on disk), e.g. to finish a cache that stopped."))
     g.append(hou.SeparatorParmTemplate("sep3"))
     g.append(hou.ToggleParmTemplate("wedge", "Wedge", default_value=False,
                                     help="Write a product per wedge (<Name>_w00, <Name>_w01, ...)."))
@@ -462,8 +466,20 @@ LINKER_INDEX = ('if(strlen(chs("cache")) == 0, 0, if(ch(chs("cache") + "/wedge")
                 'ch(chs("cache") + "/load_wedge"))))')
 LINKER_COUNT = 'if(strlen(chs("cache")) == 0, 1, max(ch(chs("cache") + "/wedgecount"), 1))'
 LINKER_T = 'if(ch("count") > 1, clamp(ch("index"), 0, ch("count") - 1) / (ch("count") - 1), 0)'
+# A channel's value (mode: 0 Start to End, 1 List, 2 Random); hassan_hou
+# cache_tops.linker_values() computes the same in Python.
 LINKER_VALUE = ('if(ch("mode#") == 1, atof(arg(chs("values#"), ch("index") % max(argc(chs("values#")), 1))), '
-                'ch("start#") + (ch("end#") - ch("start#")) * ch("t"))')
+                'ch("start#") + (ch("end#") - ch("start#")) * '
+                'if(ch("mode#") == 2, rand(ch("index") * 7.31 + ch("seed#") * 101.3 + 0.17), ch("t")))')
+
+
+def _linker_vector(c):
+    """Component `c` of a vector channel's value (a List holds 3 numbers per wedge)."""
+    axis = "xyz"[c]
+    return ('if(ch("mode#") == 1, atof(arg(chs("values#"), (ch("index") %% max(floor(argc(chs("values#")) / 3), 1)) '
+            '* 3 + %d)), ch("vstart#%s") + (ch("vend#%s") - ch("vstart#%s")) * if(ch("mode#") == 2, '
+            'rand(ch("index") * 7.31 + ch("seed#") * 101.3 + 0.17 + %d * 13.7), ch("t")))' % (c, axis, axis, axis, c))
+
 
 LINKER_VEX = r"""
 // Hassan Wedge Linker: the wedge's values as detail attributes.
@@ -471,8 +487,14 @@ int count = chi("../channels");
 for (int i = 1; i <= count; i++) {
     string s = itoa(i);
     string name = chs("../name" + s);
-    float value = ch("../value" + s);
-    if (name != "") setdetailattrib(0, name, value, "set");
+    if (name == "") continue;
+    if (chs("../type" + s) == "vector") {
+        vector v = chv("../vvalue" + s);
+        setdetailattrib(0, name, v, "set");
+    } else {
+        float value = ch("../value" + s);
+        setdetailattrib(0, name, value, "set");
+    }
 }
 setdetailattrib(0, "wedgeindex", chi("../index"), "set");
 """
@@ -513,17 +535,33 @@ def find_cache(node):
     return None
 
 
+def _targets(node, path):
+    \"\"\"The parameters a path names: one parameter, or every component of
+    a parameter tuple (`../xf/s`).\"\"\"
+    parm = node.parm(path) or hou.parm(path)
+    if parm is not None:
+        return [parm]
+    tup = node.parmTuple(path) or hou.parmTuple(path)
+    return list(tup) if tup is not None else []
+
+
 def link(node):
-    \"\"\"Each channel's Parameters read its value (channel references).\"\"\"
+    \"\"\"Each channel's Parameters read its value (channel references). A
+    Float channel drives a parameter or every component of a tuple; a
+    Vector channel drives a tuple's first three components.\"\"\"
     done, missing = [], []
     for i in range(1, node.evalParm("channels") + 1):
+        vector = node.parm("type%d" % i).evalAsString() == "vector"
         for path in node.evalParm("parms%d" % i).split():
-            parm = node.parm(path) or hou.parm(path)
-            if parm is None:
+            parms = _targets(node, path)
+            if not parms or (vector and len(parms) < 3):
                 missing.append(path)
                 continue
-            parm.setExpression('ch("%s/value%d")' % (parm.node().relativePathTo(node), i), hou.exprLanguage.Hscript)
-            done.append(parm.path())
+            for c, parm in enumerate(parms[:3] if vector else parms):
+                source = ("vvalue%d%s" % (i, "xyz"[c])) if vector else ("value%d" % i)
+                parm.setExpression('ch("%s/%s")' % (parm.node().relativePathTo(node), source),
+                                   hou.exprLanguage.Hscript)
+                done.append(parm.path())
     message = "linked %d parameters" % len(done)
     if missing:
         message += "; not found: " + ", ".join(missing)
@@ -566,15 +604,24 @@ Start to End:
     Goes from __Start__ (first wedge) to __End__ (last wedge).
 List:
     One of the __Values__ per wedge, in order (`5 7 11`; repeats when there
-    are more wedges).
+    are more wedges). A Vector channel takes three numbers per wedge
+    (`1 0 0  0 1 0`).
+Random:
+    A random value between __Start__ and __End__ per wedge (the same every
+    time for a __Seed__).
+
+A channel is a __Float__ or a __Vector__ (a color, a direction).
 
 __Link Parameters__ makes every parameter in a channel's __Parameters__
 (paths relative to this node or absolute, separated by spaces:
 `../popforce1/amplitude ../sim/seed`) read the channel's value with a
-channel reference. Or reference it yourself: `ch("../wedge_linker1/value1")`.
+channel reference. A Float channel given a parameter tuple (`../xf/s`)
+drives each component; a Vector channel drives a tuple (`../color1/color`).
+Or reference it yourself: `ch("../wedge_linker1/value1")`,
+`ch("../wedge_linker1/vvalue1x")`.
 
 The geometry passes through with the values as detail attributes
-(`f@<name>`) and `i@wedgeindex`.
+(`f@<name>`, `v@<name>`) and `i@wedgeindex`.
 
 Turn __Wedge__ on and set __Wedges__ on the cache; the cache writes each
 wedge as its own product.
@@ -596,17 +643,36 @@ def _linker_parms():
                                       default_value=1)
     channels.addParmTemplate(hou.StringParmTemplate("name#", "Name", 1, default_value=("value#",),
                                                     help="The detail attribute with this channel's value."))
-    channels.addParmTemplate(hou.MenuParmTemplate("mode#", "Values", ("range", "list"), ("Start to End", "List")))
+    channels.addParmTemplate(hou.MenuParmTemplate("type#", "Type", ("float", "vector"), ("Float", "Vector")))
+    channels.addParmTemplate(hou.MenuParmTemplate("mode#", "Values", ("range", "list", "random"),
+                                                  ("Start to End", "List", "Random")))
     channels.addParmTemplate(_p(hou.FloatParmTemplate, "start#", "Start", 1, default_value=(0,),
-                                hide_when="{ mode# == list }", help="The first wedge's value."))
+                                hide_when="{ mode# == list } { type# == vector }",
+                                help="The first wedge's value (Random: the lowest)."))
     channels.addParmTemplate(_p(hou.FloatParmTemplate, "end#", "End", 1, default_value=(1,),
-                                hide_when="{ mode# == list }", help="The last wedge's value."))
+                                hide_when="{ mode# == list } { type# == vector }",
+                                help="The last wedge's value (Random: the highest)."))
+    channels.addParmTemplate(_p(hou.FloatParmTemplate, "vstart#", "Start", 3, default_value=(0, 0, 0),
+                                hide_when="{ mode# == list } { type# == float }",
+                                help="The first wedge's value (Random: the lowest)."))
+    channels.addParmTemplate(_p(hou.FloatParmTemplate, "vend#", "End", 3, default_value=(1, 1, 1),
+                                hide_when="{ mode# == list } { type# == float }",
+                                help="The last wedge's value (Random: the highest)."))
     channels.addParmTemplate(_p(hou.StringParmTemplate, "values#", "Values", 1, default_value=("0 1 2",),
-                                hide_when="{ mode# == range }",
-                                help="A value per wedge, separated by spaces (repeats when there are more wedges)."))
+                                hide_when="{ mode# != list }",
+                                help="A value per wedge, separated by spaces (Vector: three numbers per wedge); "
+                                     "repeats when there are more wedges."))
+    channels.addParmTemplate(_p(hou.IntParmTemplate, "seed#", "Seed", 1, default_value=(0,),
+                                hide_when="{ mode# != random }"))
     channels.addParmTemplate(_p(hou.FloatParmTemplate, "value#", "Value", 1, default_expression=(LINKER_VALUE,),
                                 default_expression_language=(hou.scriptLanguage.Hscript,), disable_when=READ_ONLY,
+                                hide_when="{ type# == vector }",
                                 help="This wedge's value: ch(\"<this node>/value#\")."))
+    channels.addParmTemplate(_p(hou.FloatParmTemplate, "vvalue#", "Value", 3,
+                                default_expression=tuple(_linker_vector(c) for c in range(3)),
+                                default_expression_language=(hou.scriptLanguage.Hscript,) * 3, disable_when=READ_ONLY,
+                                hide_when="{ type# == float }",
+                                help="This wedge's value: ch(\"<this node>/vvalue#x\") (y, z)."))
     channels.addParmTemplate(hou.StringParmTemplate("parms#", "Parameters", 1,
                                                     help="Parameter paths that Link Parameters links to the value "
                                                          "(relative to this node or absolute, separated by spaces)."))

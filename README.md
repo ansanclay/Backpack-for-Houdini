@@ -61,7 +61,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
     works in batch too
   - **Hassan Scene Check** (OBJ, also a shelf tool; `hassan_hou/scene_check.py`): missing files,
     absolute paths inside the project / library (fixed to `$JOB/…` / `$BACKPACK/…`), frame range / FPS,
-    variables, unversioned caches, renders about to overwrite a version
+    variables, unversioned caches, renders about to overwrite a version, a Hassan Cache (TOPs) writing
+    Frames in Parallel below a simulation (fixed to Simulation) or wedging with nothing changing, a Hassan
+    Wedge Linker without a cache
   - **Hassan Camera** (OBJ): a camera rig at the project resolution (look through it; renderers use
     `<node>/camera`)
 - **TOP HDAs** (`hython tools/build_hassan_tops.py`):
@@ -75,14 +77,16 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   `hassan_hou/cache_tops.py`): a Hassan Cache that cooks through its own TOP network, each work item a
   hython that loads the saved scene — **Simulation** (a work item per wedge, frames in order),
   **Frames in Parallel** (a work item per N frames) or **Single Frame**; **Processes** sets the Local
-  Scheduler's slots. With **Wedge**, each wedge is its own product `<name>_w00`, `<name>_w01`, … (each
+  Scheduler's slots; **Skip Existing** leaves out frames already on disk (to finish a cache that
+  stopped). With **Wedge**, each wedge is its own product `<name>_w00`, `<name>_w01`, … (each
   Wedge Parameter goes from Start to End); **Load Wedge** picks the one to read back. Hassan Shot Task
   (Save Caches) runs it too
 - **Hassan Wedge Linker** SOP (`otls/hassan_wedge_linker.hda`, `hython tools/build_hassan_tops.py
   wedge_linker`): a value per wedge of a Hassan Cache (TOPs) — the wedge being written, else the cache's
-  Load Wedge (so it previews too). Each channel goes Start → End or picks from a list (`5 7 11`);
-  **Link Parameters** channel-references the listed parameters to it (`ch("../wedge_linker1/value1")`),
-  and the geometry gets the values as detail attributes plus `i@wedgeindex`
+  Load Wedge (so it previews too). Each channel — a float or a vector — goes Start → End, picks from a
+  list (`5 7 11`) or is random (with a seed); **Link Parameters** channel-references the listed parameters
+  or tuples to it (`ch("../wedge_linker1/value1")`), and the geometry gets the values as detail attributes
+  plus `i@wedgeindex`
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -269,7 +273,9 @@ MIT
     선택하면 라이브러리에 3D 에셋으로 복사(`<이름>_preview.jpg` 포함)
   - **Hassan Flipbook**(OBJ): OpenGL ROP → `$RENDER/<이름>/v###/<이름>.$F4.jpg` + MP4(hffmpeg), 배치에서도 동작
   - **Hassan Scene Check**(OBJ, 셸프 도구도 있음; `hassan_hou/scene_check.py`): 없는 파일, 프로젝트/라이브러리
-    안의 절대 경로(`$JOB/…` / `$BACKPACK/…`로 수정), 프레임 범위·FPS, 변수, 버전 없는 캐시, 덮어쓸 렌더 버전
+    안의 절대 경로(`$JOB/…` / `$BACKPACK/…`로 수정), 프레임 범위·FPS, 변수, 버전 없는 캐시, 덮어쓸 렌더 버전,
+    시뮬레이션 아래에서 Frames in Parallel로 쓰는 Hassan Cache (TOPs)(Simulation으로 수정)나 웨지마다 바뀌는 것이
+    없는 웨지, 캐시가 없는 Hassan Wedge Linker
   - **Hassan Camera**(OBJ): 프로젝트 해상도의 카메라 리그(Look Through 가능; 렌더러는 `<노드>/camera` 사용)
 - **TOP HDA**(`hython tools/build_hassan_tops.py`):
   - **Hassan Shots**: 샷(또는 에셋)마다 각 Houdini 씬의 최신 버전으로 워크 아이템 생성(`@hip`, `@entity`,
@@ -281,13 +287,14 @@ MIT
 - **Hassan Cache (TOPs)** SOP(`otls/hassan_cache_tops.hda`, `hython tools/build_hassan_tops.py cache_tops`;
   `hassan_hou/cache_tops.py`): 노드 안의 TOP 네트워크로 쿡하는 Hassan Cache. 워크 아이템마다 저장된 씬을 여는
   hython 하나 — **Simulation**(웨지마다 워크 아이템 하나, 프레임 순서대로), **Frames in Parallel**(N프레임마다
-  워크 아이템), **Single Frame**. **Processes**로 Local Scheduler 슬롯 수 지정. **Wedge**를 켜면 웨지마다 따로
+  워크 아이템), **Single Frame**. **Processes**로 Local Scheduler 슬롯 수 지정, **Skip Existing**은 이미 디스크에
+  있는 프레임을 빼고 구움(멈춘 캐시 마저 굽기). **Wedge**를 켜면 웨지마다 따로
   프로덕트 `<이름>_w00`, `<이름>_w01`, …(각 Wedge Parameter가 Start→End로 변함), **Load Wedge**로 읽어 올 웨지
   선택. Hassan Shot Task(Save Caches)도 이 노드를 실행
 - **Hassan Wedge Linker** SOP(`otls/hassan_wedge_linker.hda`, `hython tools/build_hassan_tops.py wedge_linker`):
   Hassan Cache (TOPs)의 웨지마다 값을 줍니다 — 쓰고 있는 웨지, 아니면 캐시의 Load Wedge(그래서 미리보기도 됨).
-  채널마다 Start → End 또는 목록(`5 7 11`)에서 고르고, **Link Parameters**로 적어 둔 파라미터들을 채널 참조로
-  연결(`ch("../wedge_linker1/value1")`). 지오메트리에는 값이 디테일 속성으로, `i@wedgeindex`와 함께 붙습니다
+  채널(Float 또는 Vector)마다 Start → End, 목록(`5 7 11`), 랜덤(시드) 중에서 고르고, **Link Parameters**로 적어
+  둔 파라미터·튜플을 채널 참조로 연결(`ch("../wedge_linker1/value1")`). 지오메트리에는 값이 디테일 속성으로, `i@wedgeindex`와 함께 붙습니다
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다
