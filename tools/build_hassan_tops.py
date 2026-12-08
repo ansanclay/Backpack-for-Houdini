@@ -252,7 +252,7 @@ CACHE_TOPS_COMMAND = (HYTHON + ' "`chs("../../job_script")`" --hip "`@hip`" --no
 
 CACHE_TOPS_MODULE = '''import os
 
-from hassan_hou import cache_tops, project
+from hassan_hou import backpack, cache_tops, project
 
 
 def detect(node):
@@ -289,6 +289,7 @@ def cancel(node):
 def save_here(node):
     """Every work item in this Houdini, one after another."""
     cache_tops.run_local(node)
+    backpack.notify("Hassan Cache (TOPs): %s v%d: saved" % (node.evalParm("name"), node.evalParm("version")))
 
 
 def run(node):

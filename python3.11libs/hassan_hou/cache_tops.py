@@ -15,9 +15,12 @@ and the node's Wedge Index), and writes the frames. Modes:
 
 Outputs follow Hassan Cache, one product per wedge:
 <Cache Folder>/<Name>[_w03]/v<N>/<Name>[_w03]_v<N>.$F4.bgeo.sc
+and a wedge's version folder gets wedge.json, what it was cooked with
+(Moseng's Backpack shows it beside the version).
 """
 
 import argparse
+import json
 import os
 import sys
 
@@ -28,9 +31,10 @@ if __name__ == "__main__":
 
 import hou  # noqa: E402
 
-from hassan_hou import project  # noqa: E402
+from hassan_hou import backpack, project  # noqa: E402
 
 SIMULATION, FRAMES, SINGLE = 0, 1, 2
+WEDGE_FILE = "wedge.json"
 
 
 def wedging(node) -> bool:
@@ -199,6 +203,29 @@ def wedge_record(node, index: int) -> dict:
     return values
 
 
+def write_wedge_file(node, wedge: int) -> None:
+    """<version folder>/wedge.json: which wedge of how many, and its values."""
+    folder = os.path.dirname(output_path(node, wedge, hou.frame()))
+    path = os.path.join(folder, WEDGE_FILE)
+    text = json.dumps({"wedge": wedge, "count": node.evalParm("wedgecount"), "values": wedge_record(node, wedge),
+                       "node": node.path(), "hip": hou.hipFile.path()}, indent=2)
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    os.makedirs(folder, exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError:     # another work item of the wedge is writing it
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def product_folders(node) -> list:
     base = node.evalParm("cache_dir") + "/" + node.evalParm("name")
     if not wedging(node):
@@ -241,7 +268,35 @@ def cook(node, block: bool = False) -> None:
             return
         hou.hipFile.save()
     node.node("topnet/items").dirtyAllWorkItems(False)
+    _notify_when_cooked(node)
     node.node("topnet/cook").cookWorkItems(block=block)
+
+
+def _notify_when_cooked(node) -> None:
+    """Tell Moseng's Backpack when the cook ends (it reads the project again)."""
+    import pdg
+
+    top = node.node("topnet/cook")
+    context, pdg_node = top.getPDGGraphContext(), top.getPDGNode()
+    if context is None:
+        return
+    what = "Hassan Cache (TOPs): %s v%d" % (node.evalParm("name"), node.evalParm("version"))
+    if wedging(node):
+        what += ", %d wedges" % node.evalParm("wedgecount")
+
+    def done(handler, event):
+        # A PDG thread: pdg only, no hou.
+        handler.removeFromAllEmitters()
+        states = [w.state for w in pdg_node.workItems] if pdg_node is not None else []
+        failed = sum(s == pdg.workItemState.CookedFail for s in states)
+        if failed:
+            backpack.notify("%s: %d of %d work items failed" % (what, failed, len(states)))
+        elif any(s == pdg.workItemState.CookedCancel for s in states):
+            backpack.notify(what + ": cancelled")
+        else:
+            backpack.notify(what + ": cooked")
+
+    context.addEventHandler(done, pdg.EventType.CookComplete, True)
 
 
 def cancel(node) -> None:
@@ -263,6 +318,8 @@ def run_local(node) -> None:
     Task); the node's parameters are put back afterwards."""
     for item in items(node):
         saved = apply_wedge(node, item["wedge"]) if item["wedge"] >= 0 else []
+        if item["wedge"] >= 0:
+            write_wedge_file(node, item["wedge"])
         try:
             write(node, item["start"], item["end"], item["inc"])
         finally:
@@ -278,6 +335,7 @@ def job(hip: str, path: str, wedge: int, start: float, end: float, inc: float) -
         raise RuntimeError("no node %s in %s" % (path, hip))
     if wedge >= 0:
         apply_wedge(node, wedge)
+        write_wedge_file(node, wedge)
     write(node, start, end, inc)
     return node.evalParm("output")
 

@@ -82,8 +82,11 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   **Frames in Parallel** (a work item per N frames) or **Single Frame**; **Processes** sets the Local
   Scheduler's slots; **Skip Existing** leaves out frames already on disk (to finish a cache that
   stopped). With **Wedge**, each wedge is its own product `<name>_w00`, `<name>_w01`, … (each
-  Wedge Parameter goes from Start to End); **Load Wedge** picks the one to read back. Hassan Shot Task
-  (Save Caches) runs it too
+  Wedge Parameter goes from Start to End); **Load Wedge** picks the one to read back. Each wedge's
+  version folder gets a `wedge.json` (which wedge of how many, and the values it was cooked with), which
+  Moseng's Backpack shows beside the version. When a cook ends, a running Moseng's Backpack shows a
+  notice and reads the project again (`hassan_hou/backpack.py`; Hassan Shot Task does the same per
+  scene). Hassan Shot Task (Save Caches) runs it too
 - **Hassan Wedge Linker** SOP (`otls/hassan_wedge_linker.hda`, `hython tools/build_hassan_tops.py
   wedge_linker`): a value per wedge of a Hassan Cache (TOPs) — the wedge being written, else the cache's
   Load Wedge (so it previews too). Each channel — a float or a vector — goes Start → End, picks from a
@@ -198,6 +201,7 @@ Moseng_Hassan/
       scene_check.py                  # Scene Check
       thumbnail.py                    # Karma thumbnails (Publish, Library Thumbnails TOP)
       batch.py                        # Shot lists and batch tasks for the TOP HDAs
+      backpack.py                     # Notices to a running Moseng's Backpack
       cache_tops.py                   # Hassan Cache (TOPs): work items, wedges, the job
       wedge_compare.py                # Hassan Wedge Compare: grid, labels, contact sheet
       media.py                        # MP4s from frame sequences (hffmpeg)
@@ -303,7 +307,9 @@ MIT
   워크 아이템), **Single Frame**. **Processes**로 Local Scheduler 슬롯 수 지정, **Skip Existing**은 이미 디스크에
   있는 프레임을 빼고 구움(멈춘 캐시 마저 굽기). **Wedge**를 켜면 웨지마다 따로
   프로덕트 `<이름>_w00`, `<이름>_w01`, …(각 Wedge Parameter가 Start→End로 변함), **Load Wedge**로 읽어 올 웨지
-  선택. Hassan Shot Task(Save Caches)도 이 노드를 실행
+  선택. 웨지마다 버전 폴더에 `wedge.json`(몇 개 중 몇 번째 웨지인지, 구운 값)을 쓰고 Moseng's Backpack이 버전 옆에
+  보여 줍니다. 쿡이 끝나면 실행 중인 Moseng's Backpack에 알림이 뜨고 프로젝트를 다시 읽습니다
+  (`hassan_hou/backpack.py`; Hassan Shot Task도 씬마다 알림). Hassan Shot Task(Save Caches)도 이 노드를 실행
 - **Hassan Wedge Linker** SOP(`otls/hassan_wedge_linker.hda`, `hython tools/build_hassan_tops.py wedge_linker`):
   Hassan Cache (TOPs)의 웨지마다 값을 줍니다 — 쓰고 있는 웨지, 아니면 캐시의 Load Wedge(그래서 미리보기도 됨).
   채널(Float 또는 Vector)마다 Start → End, 목록(`5 7 11`), 랜덤(시드) 중에서 고르고, **Link Parameters**로 적어

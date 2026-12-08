@@ -24,7 +24,7 @@ os.environ.setdefault("BACKPACK_NO_AUTOSTART", "1")
 
 import hou  # noqa: E402
 
-from hassan_hou import cache_tops, project, versions  # noqa: E402
+from hassan_hou import backpack, cache_tops, project, versions  # noqa: E402
 
 HIP_EXTS = (".hip", ".hiplc", ".hipnc")
 MODEL_EXTS = (".obj", ".fbx", ".abc", ".usd", ".usda", ".usdc", ".usdz", ".bgeo")
@@ -216,6 +216,9 @@ def run_task(hip: str, task: str, pattern: str = "*", version_up: bool = False, 
         node.parm("loadfromdisk").set(value)
     if save and version_up and done:
         hou.hipFile.save()
+    if done:
+        backpack.notify("Hassan Shot Task: %s, %d %s" % (os.path.basename(hip), len(done),
+                                                         task if len(done) > 1 else task[:-1]))
     return done
 
 
