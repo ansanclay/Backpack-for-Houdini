@@ -12,6 +12,10 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
 
 ### What it does
 
+- Errors and warnings open a dialog (the traceback under Details) — from the HDAs' buttons, requests
+  from Moseng's Backpack and failed Hassan Cache (TOPs) work items; progress goes to the status bar.
+  Nothing is printed in a Houdini with a UI (on Windows a print opens the console window); without a
+  UI (hython, TOP work items) messages are printed (`hassan_hou/messages.py`)
 - Listens on `localhost:29700` for incoming material payloads
 - Builds a complete **RS OpenPBR Material** network inside `/mat` — or, sent to
   Solaris, a **Redshift / Karma / MaterialX / Arnold / Arnold MaterialX** material inside the
@@ -202,6 +206,7 @@ Moseng_Hassan/
       thumbnail.py                    # Karma thumbnails (Publish, Library Thumbnails TOP)
       batch.py                        # Shot lists and batch tasks for the TOP HDAs
       backpack.py                     # Notices to a running Moseng's Backpack
+      messages.py                     # Errors / warnings as dialogs, the rest in the status bar
       cache_tops.py                   # Hassan Cache (TOPs): work items, wedges, the job
       wedge_compare.py                # Hassan Wedge Compare: grid, labels, contact sheet
       media.py                        # MP4s from frame sequences (hffmpeg)
@@ -250,6 +255,10 @@ MIT
 
 ### 기능
 
+- 오류·경고는 팝업으로 표시(트레이스백은 Details 안에) — HDA 버튼, Moseng's Backpack에서 온 요청, 실패한
+  Hassan Cache (TOPs) 워크 아이템. 진행 메시지는 상태 표시줄로. UI가 있는 Houdini에서는 아무것도 print하지
+  않습니다(Windows에서는 print가 콘솔 창을 띄움). UI 없는 hython·TOP 워크 아이템에서는 print
+  (`hassan_hou/messages.py`)
 - `localhost:29700`에서 머티리얼 페이로드 수신 대기
 - `/mat` 안에 **RS OpenPBR Material** 네트워크 자동 빌드 — Solaris로 보내면 활성화된(네트워크
   에디터에서 들어가 있거나 선택한) **Material Library LOP** 안에 **Redshift·Karma·MaterialX·Arnold·Arnold MaterialX**

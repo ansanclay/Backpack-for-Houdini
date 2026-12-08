@@ -118,9 +118,11 @@ MODULE = '''def connect_plants(node):
         scatter.parm("usedensityattrib").set(1)
         scatter.parm("densityattrib").set(name)
         done.append("%s -> %s" % (name, inst.path()))
-    message = "Connected: " + (", ".join(done) if done else "no layer has a Plant Instancer")
-    if hou.isUIAvailable():
-        hou.ui.setStatusMessage("Hassan Biome: " + message)
+    from hassan_hou import messages
+    if done:
+        messages.status("connected " + ", ".join(done), "Hassan Biome")
+    else:
+        messages.warning("No layer has a Plant Instancer.", "Hassan Biome")
     return done
 '''
 

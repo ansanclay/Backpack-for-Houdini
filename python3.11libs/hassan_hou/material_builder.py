@@ -389,8 +389,9 @@ def _wire(dst, dst_port: str, src) -> None:
             return
     except Exception:
         pass
-    print("[Hassan] WARN: could not connect %s → %s.%s"
-          % (src.name(), dst.name(), dst_port))
+    from hassan_hou import messages
+    messages.status("could not connect %s → %s.%s" % (src.name(), dst.name(), dst_port),
+                    "Moseng's Hassan", warning=True)
 
 
 def _sort_maps(maps: dict[str, str]) -> list[tuple[str, str]]:
@@ -447,12 +448,5 @@ def _navigate_to(node) -> None:
 
 
 def _notify(msg: str) -> None:
-    try:
-        import hou
-        hou.ui.setStatusMessage(
-            "[Hassan] " + msg,
-            severity=hou.severityType.Message,
-        )
-    except Exception:
-        pass
-    print("[Hassan] " + msg)
+    from hassan_hou import messages
+    messages.status(msg, "Moseng's Hassan")

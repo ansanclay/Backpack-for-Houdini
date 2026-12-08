@@ -37,6 +37,13 @@ _ensure_backpack_on_path()
 if not os.getenv("HASSAN_NO_AUTOSTART"):
     try:
         import hassan_hou
-        hassan_hou.start()
+        from hassan_hou import messages
+        with messages.quiet():      # a busy port: the status bar, not a dialog per scene load
+            hassan_hou.start()
     except Exception as exc:
-        print("[Hassan] Auto-start failed: %s" % exc)
+        import hou
+        if hou.isUIAvailable():
+            hou.ui.displayMessage("Moseng's Hassan could not start: %s" % exc, severity=hou.severityType.Error,
+                                  title="Moseng's Hassan")
+        else:
+            print("[Hassan] Auto-start failed: %s" % exc)

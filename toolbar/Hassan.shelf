@@ -52,7 +52,11 @@ else:
     choice, note = hou.ui.readInput("Note for %s:" % os.path.basename(target), buttons=("Save", "Cancel"),
                                     close_choice=1, title="Save Version")
     if choice == 0:
-        hou.ui.setStatusMessage("Saved " + versions.save_next(note))
+        from hassan_hou import messages
+        try:
+            hou.ui.setStatusMessage("Saved " + versions.save_next(note))
+        except Exception as exc:
+            messages.report(exc, "Save Version")
 ]]></script>
   </tool>
 
@@ -94,6 +98,7 @@ Useful for testing without a running Moseng's Backpack session.
 ]]></helpText>
     <script scriptType="python"><![CDATA[
 import json, hou
+from hassan_hou import messages
 from hassan_hou.material_builder import build_rs_material
 
 try:
@@ -102,7 +107,7 @@ try:
         payload = json.loads(raw)
         build_rs_material(payload["name"], payload["maps"])
 except Exception as exc:
-    hou.ui.displayMessage("Error: %s" % exc, severity=hou.severityType.Error)
+    messages.report(exc, "Build from Clipboard")
 ]]></script>
   </tool>
 
@@ -114,18 +119,21 @@ Run this after git pull — no Houdini restart needed.
     <script scriptType="python"><![CDATA[
 import importlib, sys
 
-reloaded = []
+import hou
+
+reloaded, failed = [], []
 for key in sorted(sys.modules.keys()):
     if key.startswith("hassan_hou"):
         try:
             importlib.reload(sys.modules[key])
             reloaded.append(key)
         except Exception as e:
-            print("[Hassan] reload error %s: %s" % (key, e))
+            failed.append("%s: %s" % (key, e))
 
-import hou
 hou.ui.setStatusMessage("[Hassan] Reloaded: " + ", ".join(reloaded))
-print("[Hassan] Reloaded modules:", reloaded)
+if failed:
+    hou.ui.displayMessage("Some modules did not reload.", severity=hou.severityType.Error, title="Reload Hassan",
+                          details="\n".join(failed), details_expanded=True)
 ]]></script>
   </tool>
 
@@ -154,7 +162,6 @@ lines.append("")
 lines.append("Total RS types found: %d" % len(rs_all))
 
 msg = "\n".join(lines)
-print("[Hassan Diag]\n" + msg)
 hou.ui.displayMessage(msg, title="Hassan RS Diagnostics")
 ]]></script>
   </tool>

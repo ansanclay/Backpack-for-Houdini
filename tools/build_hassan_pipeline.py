@@ -41,8 +41,13 @@ def _p(cls, *args, hide_when=None, disable_when=None, **kwargs):
     return t
 
 
+# A button runs its module's function through hassan_hou.messages.press, so
+# what goes wrong shows in a dialog instead of a traceback in the console.
+PRESS = "from hassan_hou import messages; messages.press(kwargs, '%s')"
+
+
 def _button(name, label, call, help_text="", join=False):
-    t = hou.ButtonParmTemplate(name, label, script_callback="hou.phm().%s(kwargs['node'])" % call,
+    t = hou.ButtonParmTemplate(name, label, script_callback=PRESS % call,
                                script_callback_language=hou.scriptLanguage.Python, help=help_text)
     if join:
         t.setJoinWithNext(True)
@@ -50,7 +55,7 @@ def _button(name, label, call, help_text="", join=False):
 
 
 def _callback(t, call):
-    t.setScriptCallback("hou.phm().%s(kwargs['node'])" % call)
+    t.setScriptCallback(PRESS % call)
     t.setScriptCallbackLanguage(hou.scriptLanguage.Python)
     return t
 
@@ -100,8 +105,11 @@ def _asset(sub, type_name, file_name, label, icon, parms, module, help_text, on_
     return path
 
 
-ON_CREATED_DETECT = '''node = kwargs["node"]
-node.hdaModule().detect(node)
+# Warnings while a node is being placed go to the status bar, not a dialog.
+ON_CREATED_DETECT = '''from hassan_hou import messages
+node = kwargs["node"]
+with messages.quiet():
+    node.hdaModule().detect(node)
 '''
 
 # Shared by the HDAs with versions; each module defines _versions_folder(node)
@@ -131,11 +139,9 @@ def open_folder(node):
 
 
 def _status(message, warning=False):
-    if hou.isUIAvailable():
-        hou.ui.setStatusMessage(node_label + ": " + message,
-                                hou.severityType.Warning if warning else hou.severityType.Message)
-    else:
-        print(node_label + ": " + message)
+    """Warnings open a dialog, the rest goes to the status bar."""
+    from hassan_hou import messages
+    (messages.warning if warning else messages.status)(message, node_label)
 '''
 
 
@@ -185,11 +191,9 @@ from hassan_hou import project, versions
 
 
 def _status(message, warning=False):
-    if hou.isUIAvailable():
-        hou.ui.setStatusMessage("Hassan Project: " + message,
-                                hou.severityType.Warning if warning else hou.severityType.Message)
-    else:
-        print("Hassan Project: " + message)
+    """Warnings open a dialog, the rest goes to the status bar."""
+    from hassan_hou import messages
+    (messages.warning if warning else messages.status)(message, "Hassan Project")
 
 
 def detect(node):

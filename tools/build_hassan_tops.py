@@ -501,11 +501,9 @@ setdetailattrib(0, "wedgeindex", chi("../index"), "set");
 """
 
 LINKER_MODULE = """def _status(message, warning=False):
-    if hou.isUIAvailable():
-        hou.ui.setStatusMessage("Hassan Wedge Linker: " + message,
-                                hou.severityType.Warning if warning else hou.severityType.Message)
-    else:
-        print("Hassan Wedge Linker: " + message)
+    # Warnings open a dialog, the rest goes to the status bar.
+    from hassan_hou import messages
+    (messages.warning if warning else messages.status)(message, "Hassan Wedge Linker")
 
 
 def _is_cache(n):
@@ -714,11 +712,9 @@ from hassan_hou import project, wedge_compare
 
 
 def _status(message, warning=False):
-    if hou.isUIAvailable():
-        hou.ui.setStatusMessage("Hassan Wedge Compare: " + message,
-                                hou.severityType.Warning if warning else hou.severityType.Message)
-    else:
-        print("Hassan Wedge Compare: " + message)
+    """Warnings open a dialog, the rest goes to the status bar."""
+    from hassan_hou import messages
+    (messages.warning if warning else messages.status)(message, "Hassan Wedge Compare")
 
 
 def find_cache(node):

@@ -9,13 +9,15 @@ main thread with hdefereval.executeInMainThreadWithResult().
 
 Actions (protocol 2): ping, import_material (context "obj" | "stage"),
 send_image, save_scene, open_scene, import_cache, import_plant.
+
+What happens shows in Houdini's status bar; what fails opens an error dialog
+(hassan_hou.messages), also when Moseng's Backpack was already answered.
 """
 
 import json
 import os
 import socket
 import threading
-import traceback
 
 from hassan_hou.protocol import HOST, PORT, PROTOCOL_VERSION, recv_message
 
@@ -56,7 +58,9 @@ class HassanServer:
             self._sock.listen(5)
             self._sock.settimeout(1.0)   # allows periodic stop-check
         except OSError as exc:
-            _log("Cannot start server: %s" % exc)
+            from hassan_hou import messages
+            messages.warning("Cannot listen on port %d (%s). Is another Houdini running Moseng's Hassan? "
+                             "Moseng's Backpack talks to that one." % (self._port, exc), _TITLE)
             return
 
         self._running = True
@@ -118,8 +122,8 @@ class HassanServer:
                     _log("Plant built: %s" % path)
                     _send_response(conn, {"status": "built", "node": path, "message": "Built %s" % path})
                 except Exception as exc:
-                    traceback.print_exc()
                     _send_response(conn, {"status": "error", "message": str(exc)})
+                    _error(exc, "Building the plant")
 
             elif action == "send_image":
                 self._dispatch_image(msg, conn)
@@ -142,8 +146,8 @@ class HassanServer:
                     _log("Saved %s" % saved)
                     _send_response(conn, {"status": "saved", "path": saved})
                 except Exception as exc:
-                    _log("ERROR saving %s: %s" % (path, exc))
                     _send_response(conn, {"status": "error", "message": str(exc)})
+                    _error(exc, "Saving %s" % os.path.basename(path))
 
             elif action == "open_scene":
                 path = msg.get("path", "")
@@ -161,8 +165,8 @@ class HassanServer:
                 _log("Unknown action: %r" % action)
                 _send_response(conn, {"status": "error", "message": "unknown action"})
 
-        except Exception:
-            traceback.print_exc()
+        except Exception as exc:
+            _error(exc, "A request from Moseng's Backpack")
         finally:
             try:
                 conn.close()
@@ -191,8 +195,8 @@ class HassanServer:
                 _send_response(conn, {"status": "built", "node": path,
                                       "message": "Built %s" % path})
             except Exception as exc:
-                traceback.print_exc()
                 _send_response(conn, {"status": "error", "message": str(exc)})
+                _error(exc, "Building the material %s" % name)
             return
 
         # Send ACK before closing the socket — Moseng's Backpack is waiting
@@ -283,9 +287,8 @@ def _build_deferred(name: str, maps: dict, preview: str, library: str = "") -> N
         maps = _linker().link_maps(maps, library)
         node_path = build_rs_material(name, maps)
         _log("Material built: %r  →  %s" % (name, node_path))
-    except Exception:
-        traceback.print_exc()
-        _log("ERROR building material %r — see Houdini console." % name)
+    except Exception as exc:
+        _error(exc, "Building the material %s" % name)
 
 
 def _image_deferred(path: str, sub_type: str, name: str, library: str = "") -> None:
@@ -296,8 +299,7 @@ def _image_deferred(path: str, sub_type: str, name: str, library: str = "") -> N
         node_path = add_texture_to_active_builder(path, sub_type)
         _log("Texture added: %r  →  %s" % (name, node_path))
     except Exception as exc:
-        traceback.print_exc()
-        _log("ERROR adding texture: %s" % exc)
+        _error(exc, "Adding the texture %s" % name)
 
 
 def _ops_result(func_name: str, *args):
@@ -319,8 +321,7 @@ def _ops_call(func_name: str, *args) -> None:
         result = _ops_result(func_name, *args)
         _log("%s → %s" % (func_name, result))
     except Exception as exc:
-        traceback.print_exc()
-        _log("ERROR in %s: %s" % (func_name, exc))
+        _error(exc, {"open_scene": "Opening the scene", "import_cache": "Importing the cache"}.get(func_name, func_name))
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -360,10 +361,16 @@ def _send_response(conn: socket.socket, payload: dict) -> None:
         pass
 
 
+_TITLE = "Moseng's Hassan"
+
+
 def _log(msg: str) -> None:
-    print("[Hassan] " + msg)
-    try:
-        import hou
-        hou.ui.setStatusMessage("[Hassan] " + msg)
-    except Exception:
-        pass
+    """The status bar (printed without a UI)."""
+    from hassan_hou import messages
+    messages.status(msg, _TITLE)
+
+
+def _error(exc: BaseException, what: str) -> None:
+    """An error dialog with the traceback (call inside `except`)."""
+    from hassan_hou import messages
+    messages.report(exc, _TITLE, what)

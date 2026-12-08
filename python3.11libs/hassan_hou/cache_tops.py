@@ -31,7 +31,7 @@ if __name__ == "__main__":
 
 import hou  # noqa: E402
 
-from hassan_hou import backpack, project  # noqa: E402
+from hassan_hou import backpack, messages, project  # noqa: E402
 
 SIMULATION, FRAMES, SINGLE = 0, 1, 2
 WEDGE_FILE = "wedge.json"
@@ -273,28 +273,40 @@ def cook(node, block: bool = False) -> None:
 
 
 def _notify_when_cooked(node) -> None:
-    """Tell Moseng's Backpack when the cook ends (it reads the project again)."""
+    """When the cook ends: tell Moseng's Backpack (it reads the project
+    again) and, in Houdini, show failed work items in an error dialog."""
     import pdg
 
     top = node.node("topnet/cook")
     context, pdg_node = top.getPDGGraphContext(), top.getPDGNode()
     if context is None:
         return
-    what = "Hassan Cache (TOPs): %s v%d" % (node.evalParm("name"), node.evalParm("version"))
+    name, version = node.evalParm("name"), node.evalParm("version")
+    what = "Hassan Cache (TOPs): %s v%d" % (name, version)
     if wedging(node):
         what += ", %d wedges" % node.evalParm("wedgecount")
+    defer = None
+    if hou.isUIAvailable():
+        import hdefereval
+        defer = hdefereval.executeDeferred
 
     def done(handler, event):
-        # A PDG thread: pdg only, no hou.
+        # A PDG thread: pdg only, no hou (the dialog waits for the main thread).
         handler.removeFromAllEmitters()
-        states = [w.state for w in pdg_node.workItems] if pdg_node is not None else []
-        failed = sum(s == pdg.workItemState.CookedFail for s in states)
+        items = list(pdg_node.workItems) if pdg_node is not None else []
+        failed = [w for w in items if w.state == pdg.workItemState.CookedFail]
         if failed:
-            backpack.notify("%s: %d of %d work items failed" % (what, failed, len(states)))
-        elif any(s == pdg.workItemState.CookedCancel for s in states):
+            backpack.notify("%s: %d of %d work items failed" % (what, len(failed), len(items)))
+            if defer is not None:
+                defer(messages.error, "%d of %d work items failed while cooking %s v%d. Their logs are in the "
+                                      "TOP network (Show TOP Network)." % (len(failed), len(items), name, version),
+                      "Hassan Cache (TOPs)", "\n".join(w.label or w.name for w in failed))
+        elif any(w.state == pdg.workItemState.CookedCancel for w in items):
             backpack.notify(what + ": cancelled")
         else:
             backpack.notify(what + ": cooked")
+            if defer is not None:
+                defer(messages.status, "%s v%d cooked" % (name, version), "Hassan Cache (TOPs)")
 
     context.addEventHandler(done, pdg.EventType.CookComplete, True)
 
