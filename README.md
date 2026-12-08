@@ -185,7 +185,9 @@ Deadline's own Houdini jobs (the Deadline ROP) and the TOP Deadline Scheduler wi
    cook sends its Houdini's own copy)
 3. `~/houdini22.0/packages/Deadline.json` (as in `houdini20.5`) and
    `~/houdini22.0/python3.13libs/CallDeadlineCommand.py` (from `<repository>/submission/Houdini/Client/`;
-   `python3.11libs` for 21.0)
+   `python3.11libs` for 21.0). Name the package file `z_Deadline.json` when another package puts `&` in
+   `HOUDINI_PATH` (Arnold's `htoa.json` does): packages apply in filename order, and one named before it ends
+   up behind Houdini's own menus, so Deadline's Render menu item has no parent and Houdini crashes at startup
 
 ---
 
@@ -437,7 +439,9 @@ PC에:
    Scheduler의 Copy Plugin to Working Directory를 끈 경우에만 필요(기본값은 쿡마다 그 Houdini의 플러그인을 함께 보냄)
 3. `~/houdini22.0/packages/Deadline.json`(`houdini20.5`의 것과 같게)과
    `~/houdini22.0/python3.13libs/CallDeadlineCommand.py`(`<저장소>/submission/Houdini/Client/`에서; 21.0은
-   `python3.11libs`)
+   `python3.11libs`). 다른 패키지가 `HOUDINI_PATH`에 `&`를 넣으면(Arnold의 `htoa.json`) 패키지 파일 이름을
+   `z_Deadline.json`으로: 패키지는 파일 이름 순으로 적용되어 그보다 앞 이름은 Houdini 기본 메뉴 뒤로 밀리고, Deadline의
+   Render 메뉴 항목이 부모를 못 찾아 Houdini가 시작하다 죽습니다
 
 ---
 
