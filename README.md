@@ -64,6 +64,13 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
     variables, unversioned caches, renders about to overwrite a version
   - **Hassan Camera** (OBJ): a camera rig at the project resolution (look through it; renderers use
     `<node>/camera`)
+- **TOP HDAs** (`hython tools/build_hassan_tops.py`):
+  - **Hassan Shots**: a work item per shot (or asset) — the latest version of each Houdini scene, with
+    `@hip`, `@entity`, `@task`, `@label`, `@range`, `@cache`, `@render`
+  - **Hassan Shot Task**: opens each `@hip` in its own hython (`hassan_hou/batch.py`) and saves its
+    Hassan Caches / renders its Hassan Renders / Hassan Flipbooks (Version Up first, optionally saves)
+  - **Hassan Library Thumbnails**: renders `<folder>/<folder>_preview.jpg` with Karma for every 3D asset
+    folder of the Backpack library without a preview image (Moseng's Backpack shows it after Refresh)
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -251,6 +258,13 @@ MIT
   - **Hassan Scene Check**(OBJ, 셸프 도구도 있음; `hassan_hou/scene_check.py`): 없는 파일, 프로젝트/라이브러리
     안의 절대 경로(`$JOB/…` / `$BACKPACK/…`로 수정), 프레임 범위·FPS, 변수, 버전 없는 캐시, 덮어쓸 렌더 버전
   - **Hassan Camera**(OBJ): 프로젝트 해상도의 카메라 리그(Look Through 가능; 렌더러는 `<노드>/camera` 사용)
+- **TOP HDA**(`hython tools/build_hassan_tops.py`):
+  - **Hassan Shots**: 샷(또는 에셋)마다 각 Houdini 씬의 최신 버전으로 워크 아이템 생성(`@hip`, `@entity`,
+    `@task`, `@label`, `@range`, `@cache`, `@render`)
+  - **Hassan Shot Task**: `@hip`마다 별도 hython으로 열어(`hassan_hou/batch.py`) Hassan Cache 저장 / Hassan
+    Render 렌더 / Hassan Flipbook 실행(먼저 Version Up, 선택하면 씬 저장)
+  - **Hassan Library Thumbnails**: Backpack 라이브러리에서 미리보기 이미지가 없는 3D 에셋 폴더마다 Karma로
+    `<폴더>/<폴더>_preview.jpg` 렌더(앱에서 Refresh하면 썸네일로 표시)
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다

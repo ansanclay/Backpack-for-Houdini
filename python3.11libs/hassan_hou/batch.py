@@ -120,6 +120,11 @@ def library_models(folder: str, missing_only: bool = True) -> list:
 def run_task(hip: str, task: str, pattern: str = "*", version_up: bool = False, save: bool = False) -> list:
     """Open `hip` and run `task` on its matching nodes; returns their paths."""
     hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
+    # $JOB / $CACHE / $RENDER as Hassan Project sets them, when the scene
+    # does not carry them (a batch hython has no artist environment).
+    ctx = project.context()
+    if ctx["root"] and os.path.normcase(os.path.normpath(project.variable("JOB") or "")) !=             os.path.normcase(os.path.normpath(ctx["root"])):
+        project.set_variables(ctx)
     type_name = TASKS[task]
     done = []
     for node in hou.node("/").allSubChildren(recurse_in_locked_nodes=False):

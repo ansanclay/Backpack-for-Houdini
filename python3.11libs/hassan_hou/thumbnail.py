@@ -51,8 +51,15 @@ dome.CreateColorAttr(Gf.Vec3f(%(background)f))
 dome.GetPrim().CreateAttribute("karma:light:renderlightgeo", Sdf.ValueTypeNames.Bool).Set(True)
 key = UsdLux.DistantLight.Define(stage, "/hassan_thumbnail/key")
 key.CreateIntensityAttr(2.5)
+key.CreateNormalizeAttr(True)   # intensity as irradiance, whatever the angle
 key.CreateAngleAttr(4.0)
-UsdGeom.Xformable(key).AddRotateXYZOp().Set(Gf.Vec3f(-40.0, %(azimuth)f + 40.0, 0.0))
+# The key shines from above, 40 degrees to the side of the camera (lights point down -z).
+kaz, kel = az + math.radians(40.0), math.radians(50.0)
+kz = Gf.Vec3d(math.sin(kaz) * math.cos(kel), math.sin(kel), math.cos(kaz) * math.cos(kel))
+kx = Gf.Cross(Gf.Vec3d(0, 1, 0), kz).GetNormalized()
+ky = Gf.Cross(kz, kx)
+UsdGeom.Xformable(key).AddTransformOp().Set(Gf.Matrix4d(
+    kx[0], kx[1], kx[2], 0, ky[0], ky[1], ky[2], 0, kz[0], kz[1], kz[2], 0, 0, 0, 0, 1))
 '''
 
 
@@ -82,7 +89,7 @@ def _load(net, source):
 
 
 def render(source, out_path: str, size: int = 512, renderer: str = "BRAY_HdKarma",
-           azimuth: float = 35.0, elevation: float = 25.0, padding: float = 1.05, background: float = 0.45) -> str:
+           azimuth: float = 35.0, elevation: float = 25.0, padding: float = 0.85, background: float = 0.45) -> str:
     """Render `source` (a LOP node or an asset file) to `out_path`."""
     net = hou.node("/obj").createNode("lopnet", "hassan_thumbnail")
     try:
