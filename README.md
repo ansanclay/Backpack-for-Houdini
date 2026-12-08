@@ -38,6 +38,10 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   camera view (with padding) or gives them LOD Max. **Set LOD From Camera** (Solaris or
   object camera) gives LOD Min near the camera and LOD Max (the plant's last LOD) at Far; it turns
   on the plant's **Load Every LOD**, which makes one prototype per variation and LOD (`Var3_LOD2`)
+- **Hassan Biome** SOP (`otls/hassan_biome.hda`, `hython tools/build_hassan_biome.py`): one 0..1 point
+  mask per layer (`f@grass`, `f@rocks`, …) from slope, height, noise and a painted attribute, layers
+  higher in the list first (Exclusive), the strongest in `s@biome`. **Connect Plants** feeds the
+  surface to each layer's plant Point Instancer and makes its Hassan Scatter scatter by the layer
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -227,6 +231,10 @@ MIT
   가려진 깊이에 따라 올리고, **Frustum**은 카메라 화면 밖(패딩 포함) 포인트를 지우거나 LOD Max로 둡니다.
   **Set LOD From Camera**(Solaris 또는 오브젝트 카메라)는 카메라 가까이 LOD Min, Far에서 LOD Max(식물의
   마지막 LOD)를 주고, 식물의 **Load Every LOD**(Var·LOD마다 프로토타입, `Var3_LOD2`)를 켭니다
+- **Hassan Biome** SOP(`otls/hassan_biome.hda`, `hython tools/build_hassan_biome.py`): 경사·높이·노이즈·
+  페인트한 속성으로 레이어마다 0..1 포인트 마스크(`f@grass`, `f@rocks` 등)를 만들고(목록 위 레이어가 먼저
+  자리를 차지: Exclusive), 가장 강한 레이어를 `s@biome`에 씁니다. **Connect Plants**는 레이어마다 지정한 식물
+  Point Instancer의 Hassan Scatter가 이 표면을 받아 그 레이어 마스크로 스캐터하게 연결합니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
