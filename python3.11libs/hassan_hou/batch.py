@@ -8,8 +8,8 @@ and, run by a TOP work item in its own hython:
     hython batch.py --hip <scene> --task caches|renders|flipbooks
                     [--nodes <pattern>] [--version-up] [--save]
 
-opens the scene and saves every Hassan Cache / renders every Hassan Render
-/ Hassan Flipbook whose name matches <pattern>.
+opens the scene and saves every Hassan Cache (and Hassan Cache (TOPs)) /
+renders every Hassan Render / Hassan Flipbook whose name matches <pattern>.
 """
 
 import argparse
@@ -30,7 +30,8 @@ HIP_EXTS = (".hip", ".hiplc", ".hipnc")
 MODEL_EXTS = (".obj", ".fbx", ".abc", ".usd", ".usda", ".usdc", ".usdz", ".bgeo")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".tga", ".bmp", ".exr", ".hdr")
 _SKIP_DIRS = {"backup", "cache", ".git", "__pycache__"}
-TASKS = {"caches": "hassan::cache", "renders": "hassan::render", "flipbooks": "hassan::flipbook"}
+TASKS = {"caches": ("hassan::cache", "hassan::cache_tops"), "renders": ("hassan::render",),
+         "flipbooks": ("hassan::flipbook",)}
 
 
 def _version_key(path: str):
@@ -120,16 +121,12 @@ def library_models(folder: str, missing_only: bool = True) -> list:
 def run_task(hip: str, task: str, pattern: str = "*", version_up: bool = False, save: bool = False) -> list:
     """Open `hip` and run `task` on its matching nodes; returns their paths."""
     hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
-    # $JOB / $CACHE / $RENDER as Hassan Project sets them, when the scene
-    # does not carry them (a batch hython has no artist environment).
-    ctx = project.context()
-    if ctx["root"] and os.path.normcase(os.path.normpath(project.variable("JOB") or "")) !=             os.path.normcase(os.path.normpath(ctx["root"])):
-        project.set_variables(ctx)
-    type_name = TASKS[task]
+    project.ensure_variables()
+    types = TASKS[task]
     done = []
     for node in hou.node("/").allSubChildren(recurse_in_locked_nodes=False):
         name = node.type().name()
-        if (name != type_name and not name.startswith(type_name + "::")) or not fnmatch.fnmatch(node.name(), pattern):
+        if not any(name == t or name.startswith(t + "::") for t in types) or not fnmatch.fnmatch(node.name(), pattern):
             continue
         if getattr(node, "isBypassed", lambda: False)():
             continue
@@ -154,7 +151,7 @@ def main(argv) -> int:
     args = parser.parse_args(argv)
     done = run_task(args.hip, args.task, args.nodes, args.version_up, args.save)
     if not done:
-        print("no %s nodes matching %r in %s" % (TASKS[args.task], args.nodes, args.hip))
+        print("no %s nodes matching %r in %s" % (" / ".join(TASKS[args.task]), args.nodes, args.hip))
     return 0
 
 

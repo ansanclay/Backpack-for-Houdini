@@ -3,8 +3,9 @@
     otls/hassan_shots.hda               TOP "Hassan Shots"               (hassan::shots)
     otls/hassan_shot_task.hda           TOP "Hassan Shot Task"           (hassan::shot_task)
     otls/hassan_library_thumbnails.hda  TOP "Hassan Library Thumbnails"  (hassan::library_thumbnails)
+    otls/hassan_cache_tops.hda          SOP "Hassan Cache (TOPs)"        (hassan::cache_tops)
 
-    hython tools/build_hassan_tops.py
+    hython tools/build_hassan_tops.py [name ...]
 
 Run it with Houdini 20.5.
 
@@ -14,15 +15,19 @@ Backpack project — the latest version of each Houdini scene — with its
 its own hython and saves its Hassan Caches / renders its Hassan Renders /
 Hassan Flipbooks (hassan_hou/batch.py). Hassan Library Thumbnails renders
 a Karma thumbnail for every 3D asset folder of the Backpack library that
-has none (hassan_hou/thumbnail.py).
+has none (hassan_hou/thumbnail.py). Hassan Cache (TOPs) is a Hassan Cache
+that cooks through its own TOP network: frames in parallel, or a
+simulation per wedge (hassan_hou/cache_tops.py).
 """
 
 import os
 import shutil
+import sys
 
 import hou
 
-from build_hassan_pipeline import OTLS, _asset, _p
+from build_hassan_pipeline import (ON_CREATED_DETECT, OTLS, READ_ONLY, _asset, _button, _folder_parm, _link, _p,
+                                   _version_parms)
 
 SCRIPT_PATH = ('__import__("hassan_hou.%s", fromlist=["x"]).__file__.replace(chr(92), "/")')
 
@@ -226,7 +231,231 @@ def build_library_thumbnails() -> str:
     return path
 
 
+# ── Hassan Cache (TOPs) ───────────────────────────────────────────────────────
+
+CACHE_TOPS_GENERATE = '''from hassan_hou import cache_tops
+
+hda = self.topNode().parent().parent()
+for index, it in enumerate(cache_tops.items(hda)):
+    item = item_holder.addWorkItem(index=index)
+    for key in ("hip", "node", "label"):
+        item.setStringAttrib(key, it[key])
+    item.setIntAttrib("wedge", it["wedge"])
+    for key in ("start", "end", "inc"):
+        item.setFloatAttrib(key, it[key])
+'''
+
+CACHE_TOPS_COMMAND = (HYTHON + ' "`chs("../../job_script")`" --hip "`@hip`" --node "`@node`" --wedge `@wedge` '
+                      '--start `@start` --end `@end` --inc `@inc`')
+
+CACHE_TOPS_MODULE = '''import os
+
+from hassan_hou import cache_tops, project
+
+
+def detect(node):
+    """Cache Folder: $CACHE when the scene has it (Hassan Project), else
+    the shot's cache folder in the project."""
+    node.parm("cache_dir").set("$CACHE" if project.variable("CACHE") else project.context()["cache"])
+
+
+def version_up(node):
+    cache_tops.version_up(node)
+
+
+def latest(node):
+    cache_tops.latest(node)
+
+
+def versions_label(node):
+    return cache_tops.status(node)
+
+
+def open_folder(node):
+    project.open_folder(os.path.dirname(node.evalParm("output")))
+
+
+def cook(node):
+    """Every work item through the TOP network, in the background."""
+    cache_tops.cook(node)
+
+
+def cancel(node):
+    cache_tops.cancel(node)
+
+
+def save_here(node):
+    """Every work item in this Houdini, one after another."""
+    cache_tops.run_local(node)
+
+
+def run(node):
+    """Batch (Hassan Shot Task): every work item in this process."""
+    cache_tops.run_local(node)
+
+
+def show_tops(node):
+    if hou.isUIAvailable():
+        pane = hou.ui.paneTabOfType(hou.paneTabType.NetworkEditor)
+        if pane is not None:
+            pane.setPwd(node.node("topnet"))
+'''
+
+CACHE_TOPS_HELP = """= Hassan Cache (TOPs) =
+
+#type: node
+#context: sop
+#internal: hassan::cache_tops
+
+\"\"\"A Hassan Cache that cooks through its own TOP network: frames in parallel, or one simulation per wedge.\"\"\"
+
+Writes the same products as Hassan Cache, which Moseng's Backpack lists
+with their versions:
+
+`<Cache Folder>/<Name>/v<N>/<Name>_v<N>.$F4.bgeo.sc`
+
+__Save to Disk with TOPs__ saves the scene (the work items load it from
+disk) and cooks the TOP network inside the node in the background. Each
+work item is its own hython:
+
+Simulation:
+    One work item per wedge, every frame in order.
+Frames in Parallel:
+    A work item per __Frames per Task__ frames (for geometry that does not
+    depend on the previous frame).
+Single Frame:
+    One file per wedge, at the current frame.
+
+__Processes__ is how many work items run at once (the TOP Local Scheduler's
+slots). __Show TOP Network__ opens the network with the work items and
+their logs; __Cancel__ stops the cook. __Save to Disk Here__ writes the same
+files in this Houdini, one after another, without TOPs.
+
+== Wedges ==
+
+With __Wedge__ on, each of the __Wedges__ is its own product,
+`<Name>_w00`, `<Name>_w01`, …: each __Wedge Parameter__ (a parameter path,
+absolute or relative to this node: `../popforce1/amplitude`) goes from its
+__Start__ in the first wedge to its __End__ in the last. In expressions,
+`ch("<this node>/wedge_index")` is the wedge being written (-1 otherwise).
+__Load from Disk__ reads __Load Wedge__.
+
+__Version Up__ picks a version free in every wedge. Hassan Shot Task
+(Save Caches) saves these nodes too, one work item after another.
+"""
+
+
+def _cache_tops_parms():
+    g = hou.ParmTemplateGroup()
+    g.append(_button("cook", "Save to Disk with TOPs", "cook",
+                     "Save the scene, then cook every work item in the background.", join=True))
+    g.append(_button("cancel", "Cancel", "cancel", join=True))
+    g.append(_button("show_tops", "Show TOP Network", "show_tops"))
+    g.append(_button("save_here", "Save to Disk Here", "save_here",
+                     "Every work item in this Houdini, one after another (no TOPs)."))
+    g.append(hou.ToggleParmTemplate("loadfromdisk", "Load from Disk", default_value=False,
+                                    help="Read the cache instead of cooking the input."))
+    g.append(_p(hou.IntParmTemplate, "load_wedge", "Load Wedge", 1, default_value=(0,), min=0, max=10,
+                hide_when="{ wedge == 0 }", disable_when="{ loadfromdisk == 0 }"))
+    g.append(hou.SeparatorParmTemplate("sep1"))
+    g.append(_folder_parm("cache_dir", "Cache Folder",
+                          "Where the products of this shot go ($CACHE, or the shot's cache folder)."))
+    g.append(_button("detect", "Detect from Scene", "detect"))
+    g.append(hou.StringParmTemplate("name", "Name", 1, default_value=("$OS",),
+                                    help="The product name in Moseng's Backpack (_w00, _w01, ... per wedge)."))
+    _version_parms(g)
+    g.append(hou.MenuParmTemplate("filetype", "File Type", (".bgeo.sc", ".vdb"), ("bgeo.sc", "VDB")))
+    g.append(_p(hou.StringParmTemplate, "output", "Output File", 1, default_value=(
+        '`chs("cache_dir")`/`chs("name")``chs("wedge_suffix")`/v`ch("version")`/'
+        '`chs("name")``chs("wedge_suffix")`_v`ch("version")``ifs(ch("mode") == 2, "", "." + padzero(4, $F))`'
+        '`chs("filetype")`',), disable_when=READ_ONLY))
+    g.append(_button("open_folder", "Open Folder", "open_folder"))
+    g.append(hou.SeparatorParmTemplate("sep2"))
+    g.append(hou.MenuParmTemplate("mode", "Mode", ("sim", "frames", "single"),
+                                  ("Simulation", "Frames in Parallel", "Single Frame"),
+                                  help="Simulation: a work item per wedge, every frame in order. Frames in "
+                                       "Parallel: a work item per Frames per Task frames."))
+    g.append(_p(hou.IntParmTemplate, "batch", "Frames per Task", 1, default_value=(10,), min=1, max=100,
+                min_is_strict=True, hide_when="{ mode != frames }"))
+    g.append(_p(hou.FloatParmTemplate, "f", "Start/End/Inc", 3, default_value=(1001, 1100, 1),
+                naming_scheme=hou.parmNamingScheme.Base1, default_expression=("$FSTART", "$FEND", ""),
+                default_expression_language=(hou.scriptLanguage.Hscript,) * 3, disable_when="{ mode == single }"))
+    g.append(hou.MenuParmTemplate("maxprocsmenu", "Processes", ("0", "-1", "1"),
+                                  ("1/4 of the CPUs", "CPUs Less One", "Custom"),
+                                  help="How many work items run at once."))
+    g.append(_p(hou.IntParmTemplate, "maxprocs", "Slots", 1, default_value=(2,), min=1, max=32, min_is_strict=True,
+                hide_when="{ maxprocsmenu != 1 }"))
+    g.append(hou.SeparatorParmTemplate("sep3"))
+    g.append(hou.ToggleParmTemplate("wedge", "Wedge", default_value=False,
+                                    help="Write a product per wedge (<Name>_w00, <Name>_w01, ...)."))
+    g.append(_p(hou.IntParmTemplate, "wedgecount", "Wedges", 1, default_value=(3,), min=1, max=20,
+                min_is_strict=True, disable_when="{ wedge == 0 }"))
+    parms = hou.FolderParmTemplate("wedgeparms", "Wedge Parameters", folder_type=hou.folderType.MultiparmBlock,
+                                   default_value=1)
+    parms.setConditional(hou.parmCondType.DisableWhen, "{ wedge == 0 }")
+    parms.addParmTemplate(hou.StringParmTemplate("wedgeparm#", "Parameter", 1,
+                                                 help="A parameter path: /obj/sim/popforce1/amplitude, or "
+                                                      "relative to this node: ../popforce1/amplitude."))
+    parms.addParmTemplate(hou.FloatParmTemplate("wedgestart#", "Start", 1, default_value=(0,)))
+    parms.addParmTemplate(hou.FloatParmTemplate("wedgeend#", "End", 1, default_value=(1,)))
+    g.append(parms)
+    g.append(_p(hou.IntParmTemplate, "wedge_index", "Wedge Index", 1, default_value=(-1,), hide_when=READ_ONLY,
+                help="The wedge being written (-1 when not wedging)."))
+    g.append(_p(hou.StringParmTemplate, "wedge_suffix", "Wedge Suffix", 1, default_expression=(
+        'ifs(ch("wedge") && ch("wedgecount") > 0, "_w" + padzero(2, if(ch("wedge_index") >= 0, '
+        'ch("wedge_index"), ch("load_wedge"))), "")',), default_expression_language=(hou.scriptLanguage.Hscript,),
+        hide_when=READ_ONLY))
+    g.append(_script_parm("job_script", "cache_tops"))
+    return g
+
+
+def build_cache_tops() -> str:
+    geo = hou.node("/obj").createNode("geo", "build_hassan_cache_tops")
+    sub = geo.createNode("subnet", "hassan_cache_tops")
+    source = sub.indirectInputs()[0]
+    write = sub.createNode("rop_geometry", "write")
+    write.setInput(0, source)
+    load = sub.createNode("file", "load")
+    switch = sub.createNode("switch", "switch")
+    switch.setInput(0, source)
+    switch.setInput(1, load)
+    sub.createNode("output", "output0").setInput(0, switch)
+    tops = sub.createNode("topnet", "topnet")
+    tops.node("geometryimport").destroy()
+    items = tops.createNode("pythonprocessor", "items")
+    items.parm("generate").set(CACHE_TOPS_GENERATE)
+    cook = tops.createNode("genericgenerator", "cook")
+    cook.setInput(0, items)
+    cook.parm("pdg_command").set(CACHE_TOPS_COMMAND)
+    for n in (items, cook):
+        n.parm("pdg_workitemlabel").set(2)      # expression
+        n.parm("pdg_workitemlabelexpr").set("`@label`")
+    tops.layoutChildren()
+    sub.layoutChildren()
+
+    def link(node):
+        w = node.node("write")
+        w.parm("sopoutput").set('`chs("../output")`')
+        w.parm("trange").setExpression('if(ch("../mode") == 2, 0, 1)')
+        w.parm("initsim").setExpression('ch("../mode") == 0')
+        _link(w, node, ("f1", "f2", "f3"))
+        node.node("load").parm("file").set('`chs("../output")`')
+        node.node("switch").parm("input").setExpression('ch("../loadfromdisk")')
+        _link(node.node("topnet/localscheduler"), node, ("maxprocsmenu", "maxprocs"))
+    path = _asset(sub, "hassan::cache_tops", "hassan_cache_tops.hda", "Hassan Cache (TOPs)", "SOP_filecache",
+                  _cache_tops_parms(), CACHE_TOPS_MODULE, CACHE_TOPS_HELP, ON_CREATED_DETECT, (1, 1), link)
+    geo.destroy()
+    return path
+
+
+BUILDERS = {
+    "shots": build_shots,
+    "shot_task": build_shot_task,
+    "library_thumbnails": build_library_thumbnails,
+    "cache_tops": build_cache_tops,
+}
+
 if __name__ == "__main__":
-    for f in (build_shots, build_shot_task, build_library_thumbnails):
-        print("wrote", f())
+    for name in sys.argv[1:] or list(BUILDERS):
+        print("wrote", BUILDERS[name]())
     shutil.rmtree(os.path.join(OTLS, "backup"), ignore_errors=True)

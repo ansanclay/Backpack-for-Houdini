@@ -141,6 +141,15 @@ def set_variables(ctx: dict) -> dict:
     return values
 
 
+def ensure_variables() -> None:
+    """$JOB / $CACHE / $RENDER as Hassan Project sets them, when the open
+    scene does not carry them (a batch hython has no artist environment)."""
+    ctx = context()
+    if ctx["root"] and os.path.normcase(os.path.normpath(variable("JOB") or "")) != \
+            os.path.normcase(os.path.normpath(ctx["root"])):
+        set_variables(ctx)
+
+
 def apply_timeline(fps: float, start: int, end: int) -> None:
     """Scene FPS and frame range (global and playback)."""
     if abs(hou.fps() - fps) > 1e-6:
