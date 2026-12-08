@@ -70,7 +70,10 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - **Hassan Shots**: a work item per shot (or asset) — the latest version of each Houdini scene, with
     `@hip`, `@entity`, `@task`, `@label`, `@range`, `@cache`, `@render`
   - **Hassan Shot Task**: opens each `@hip` in its own hython (`hassan_hou/batch.py`) and saves its
-    Hassan Caches / renders its Hassan Renders / Hassan Flipbooks (Version Up first, optionally saves)
+    Hassan Caches / renders its Hassan Renders / Hassan Flipbooks (Version Up first, optionally saves).
+    Caches are saved in dependency order, not scene order — a cache after the caches above it (through
+    inputs, Object Merges and Hassan Cache Loads), sim → mesh → VDB — and each is read from disk by what
+    comes after it once saved
   - **Hassan Library Thumbnails**: renders `<folder>/<folder>_preview.jpg` with Karma for every 3D asset
     folder of the Backpack library without a preview image (Moseng's Backpack shows it after Refresh)
 - **Hassan Cache (TOPs)** SOP (`otls/hassan_cache_tops.hda`, `hython tools/build_hassan_tops.py cache_tops`;
@@ -289,7 +292,9 @@ MIT
   - **Hassan Shots**: 샷(또는 에셋)마다 각 Houdini 씬의 최신 버전으로 워크 아이템 생성(`@hip`, `@entity`,
     `@task`, `@label`, `@range`, `@cache`, `@render`)
   - **Hassan Shot Task**: `@hip`마다 별도 hython으로 열어(`hassan_hou/batch.py`) Hassan Cache 저장 / Hassan
-    Render 렌더 / Hassan Flipbook 실행(먼저 Version Up, 선택하면 씬 저장)
+    Render 렌더 / Hassan Flipbook 실행(먼저 Version Up, 선택하면 씬 저장). 캐시는 씬에 놓인 순서가 아니라
+    의존 순서로 저장(입력·Object Merge·Hassan Cache Load로 이어진 위쪽 캐시가 먼저, sim → mesh → VDB)하고,
+    저장된 캐시는 뒤 단계가 디스크에서 읽음
   - **Hassan Library Thumbnails**: Backpack 라이브러리에서 미리보기 이미지가 없는 3D 에셋 폴더마다 Karma로
     `<폴더>/<폴더>_preview.jpg` 렌더(앱에서 Refresh하면 썸네일로 표시)
 - **Hassan Cache (TOPs)** SOP(`otls/hassan_cache_tops.hda`, `hython tools/build_hassan_tops.py cache_tops`;

@@ -24,7 +24,7 @@ os.environ.setdefault("BACKPACK_NO_AUTOSTART", "1")
 
 import hou  # noqa: E402
 
-from hassan_hou import project, versions  # noqa: E402
+from hassan_hou import cache_tops, project, versions  # noqa: E402
 
 HIP_EXTS = (".hip", ".hiplc", ".hipnc")
 MODEL_EXTS = (".obj", ".fbx", ".abc", ".usd", ".usda", ".usdc", ".usdz", ".bgeo")
@@ -118,24 +118,102 @@ def library_models(folder: str, missing_only: bool = True) -> list:
     return out
 
 
+def _folder_key(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _writes(node) -> list:
+    """The product folders a Hassan Cache / Hassan Cache (TOPs) writes."""
+    if node.type().name().startswith("hassan::cache_tops"):
+        return cache_tops.product_folders(node)
+    return [node.evalParm("cache_dir") + "/" + node.evalParm("name")]
+
+
+def _upstream(node, writers: dict) -> set:
+    """sessionIds of the nodes above `node`: through inputs, Object
+    Merges, and the cache that writes what a Hassan Cache Load reads."""
+    seen, todo = set(), list(node.inputs())
+    while todo:
+        n = todo.pop()
+        if n is None or n.sessionId() in seen:
+            continue
+        seen.add(n.sessionId())
+        todo.extend(n.inputs())
+        name = n.type().name()
+        if name == "object_merge":
+            for i in range(1, n.evalParm("numobj") + 1):
+                path = n.evalParm("objpath%d" % i)
+                target = n.node(path) if path else None
+                if target is not None and target.type().category() == hou.objNodeTypeCategory():
+                    target = target.displayNode()
+                todo.append(target)
+        elif name.startswith("hassan::cache_load"):
+            todo.append(writers.get(_folder_key(n.evalParm("cache_dir") + "/" + n.evalParm("product"))))
+    return seen
+
+
+def cache_order(nodes: list) -> list:
+    """`nodes` with every cache after the caches above it (sim → mesh →
+    VDB), otherwise in scene order."""
+    writers = {_folder_key(folder): n for n in nodes for folder in _writes(n)}
+    ids = {n.sessionId() for n in nodes}
+    above = {n.sessionId(): (_upstream(n, writers) & ids) - {n.sessionId()} for n in nodes}
+    ordered, done = [], set()
+    while len(ordered) < len(nodes):
+        ready = [n for n in nodes if n.sessionId() not in done and above[n.sessionId()] <= done]
+        if not ready:       # a loop: go on in scene order
+            ready = [next(n for n in nodes if n.sessionId() not in done)]
+        for n in ready:
+            ordered.append(n)
+            done.add(n.sessionId())
+    return ordered
+
+
+def _reload_loaders(node) -> None:
+    """Hassan Cache Loads that follow the latest version of what `node`
+    wrote read it again."""
+    t = hou.nodeType(hou.sopNodeTypeCategory(), "hassan::cache_load")
+    if t is None:
+        return
+    folders = {_folder_key(f) for f in _writes(node)}
+    for loader in t.instances():
+        if loader.evalParm("version") in ("", "latest") and \
+                _folder_key(loader.evalParm("cache_dir") + "/" + loader.evalParm("product")) in folders:
+            loader.hdaModule().resolve(loader)
+
+
 def run_task(hip: str, task: str, pattern: str = "*", version_up: bool = False, save: bool = False) -> list:
-    """Open `hip` and run `task` on its matching nodes; returns their paths."""
+    """Open `hip` and run `task` on its matching nodes; returns their paths.
+    Caches go upstream first, and once saved each is read from disk by what
+    comes after it; at the end each keeps the Load from Disk its own save
+    left (a Hassan Cache turns it on, as Save to Disk does)."""
     hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
     project.ensure_variables()
     types = TASKS[task]
-    done = []
+    nodes = []
     for node in hou.node("/").allSubChildren(recurse_in_locked_nodes=False):
         name = node.type().name()
         if not any(name == t or name.startswith(t + "::") for t in types) or not fnmatch.fnmatch(node.name(), pattern):
             continue
         if getattr(node, "isBypassed", lambda: False)():
             continue
+        nodes.append(node)
+    if task == "caches":
+        nodes = cache_order(nodes)
+    done, loaded = [], []
+    for node in nodes:
         module = node.hdaModule()
         if version_up:
             module.version_up(node)
         module.run(node)
         print("%s: %s -> %s" % (task, node.path(), node.evalParm("output")))
         done.append(node.path())
+        if task == "caches":
+            loaded.append((node, node.evalParm("loadfromdisk")))
+            node.parm("loadfromdisk").set(1)
+            _reload_loaders(node)
+    for node, value in loaded:
+        node.parm("loadfromdisk").set(value)
     if save and version_up and done:
         hou.hipFile.save()
     return done
