@@ -7,6 +7,8 @@
     <memberTool name="hassan_stop"/>
     <memberTool name="hassan_reload"/>
     <memberTool name="hassan_status"/>
+    <memberTool name="hassan_save_version"/>
+    <memberTool name="hassan_scene_check"/>
     <memberTool name="hassan_from_clipboard"/>
     <memberTool name="hassan_rs_diag"/>
   </toolshelf>
@@ -30,6 +32,44 @@ hassan_hou.start()
     <script scriptType="python"><![CDATA[
 import hassan_hou
 hassan_hou.stop()
+]]></script>
+  </tool>
+
+  <!-- ── Save Version ─────────────────────────────────────────────────────── -->
+  <tool name="hassan_save_version" label="Save Version" icon="MISC_present">
+    <helpText><![CDATA[Save the scene as its next version (_v003 → _v004) with a note.
+
+Moseng's Backpack's Project Browser shows the note next to the version.
+]]></helpText>
+    <script scriptType="python"><![CDATA[
+import os, hou
+from hassan_hou import versions
+
+if hou.hipFile.isNewFile():
+    hou.ui.displayMessage("Save the scene once first (File > Save As).", title="Save Version")
+else:
+    target = versions.next_path(hou.hipFile.path())
+    choice, note = hou.ui.readInput("Note for %s:" % os.path.basename(target), buttons=("Save", "Cancel"),
+                                    close_choice=1, title="Save Version")
+    if choice == 0:
+        hou.ui.setStatusMessage("Saved " + versions.save_next(note))
+]]></script>
+  </tool>
+
+  <!-- ── Scene Check ──────────────────────────────────────────────────────── -->
+  <tool name="hassan_scene_check" label="Scene Check" icon="MISC_present">
+    <helpText><![CDATA[Check the scene: missing files, absolute paths, frame range, variables, versions.]]></helpText>
+    <script scriptType="python"><![CDATA[
+import hou
+from hassan_hou import scene_check
+
+issues = scene_check.check()
+fixable = [i for i in issues if i.fix is not None]
+buttons = ("Fix %d" % len(fixable), "Close") if fixable else ("Close",)
+choice = hou.ui.displayMessage("Hassan Scene Check", buttons=buttons, details=scene_check.report(issues),
+                               details_expanded=True, title="Scene Check")
+if fixable and choice == 0:
+    hou.ui.setStatusMessage("Scene Check: %d fixed" % scene_check.fix(fixable))
 ]]></script>
   </tool>
 

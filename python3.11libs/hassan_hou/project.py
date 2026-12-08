@@ -162,6 +162,65 @@ def versions(folder: str) -> list:
     return sorted(found)
 
 
+def next_version(folder: str) -> int:
+    """The version after every v<N> folder in `folder` (1 when none)."""
+    found = versions(folder)
+    return found[-1] + 1 if found else 1
+
+
+# Compound extensions first (Backpack: names.rs full_ext / geo cache_suffix).
+_COMPOUND = (".bgeo.sc", ".bgeo.gz", ".vdb.sc")
+PRODUCT_EXTS = (".bgeo.sc", ".bgeo.gz", ".bgeo", ".geo", ".vdb", ".vdb.sc", ".abc", ".usd", ".usda", ".usdc",
+                ".usdz", ".fbx", ".obj", ".rs", ".ass", ".ply")
+
+
+def full_ext(name: str) -> str:
+    low = name.lower()
+    for ext in _COMPOUND:
+        if low.endswith(ext):
+            return ext
+    return os.path.splitext(low)[1]
+
+
+def split_frame(name: str):
+    """fire.1001.bgeo.sc → ("fire.", "1001", ".bgeo.sc"), or None (names.rs
+    split_frame: 2+ digits right before the extension, not a version)."""
+    ext = full_ext(name)
+    head = name[:len(name) - len(ext)]
+    digits = len(head) - len(head.rstrip("0123456789"))
+    if digits < 2:
+        return None
+    prefix = head[:-digits]
+    if prefix.lower().endswith("v") and len(prefix) > 1 and prefix[-2] in "._-":
+        return None   # shot_v003.hip
+    return prefix, head[-digits:], ext
+
+
+def sequence_pattern(folder: str, name: str = "", exts=PRODUCT_EXTS):
+    """The file (or frame sequence, as `prefix$F4.ext`) in `folder` to load;
+    one whose prefix starts with `name` first. None when there is none."""
+    try:
+        files = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    found = []
+    for f in files:
+        if f.startswith(".") or full_ext(f) not in exts or not os.path.isfile(os.path.join(folder, f)):
+            continue
+        parts = split_frame(f)
+        if parts:
+            prefix, digits, ext = parts
+            pattern = "%s$F%d%s" % (prefix, len(digits), ext) if len(digits) > 1 else prefix + "$F" + ext
+        else:
+            pattern = f
+        if pattern not in found:
+            found.append(pattern)
+    if not found:
+        return None
+    found.sort(key=lambda p: (not p.lower().startswith(name.lower()), p) if name else p)
+    return _slash(folder) + "/" + found[0]
+
+
 def open_folder(path: str) -> None:
     path = os.path.normpath(path)
     while path and not os.path.isdir(path):

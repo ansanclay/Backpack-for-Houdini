@@ -38,14 +38,28 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   camera view (with padding) or gives them LOD Max. **Set LOD From Camera** (Solaris or
   object camera) gives LOD Min near the camera and LOD Max (the plant's last LOD) at Far; it turns
   on the plant's **Load Every LOD**, which makes one prototype per variation and LOD (`Var3_LOD2`)
-- **Hassan Project** OBJ and **Hassan Cache** SOP (`otls/hassan_project.hda`, `otls/hassan_cache.hda`,
-  built by `hython tools/build_hassan_pipeline.py` in Houdini 20.5) read the scene's place in a
-  Moseng's Backpack project (the nearest folder above the hip file with `cache/pipeline.json`;
-  `hassan_hou/project.py`). Hassan Project finds the shot or asset, its frame range, FPS and
-  resolution, and **Apply to Scene** sets `$JOB`, `$PROJECT`, `$ENTITY`, `$SHOT` / `$ASSET`,
-  `$CACHE`, `$RENDER` (scene variables, saved with the hip file) and the timeline. Hassan Cache is a
-  File Cache that writes `$CACHE/<name>/v<N>/<name>_v<N>.$F4.bgeo.sc` (Version Up / Latest, the
-  versions on disk), which the Project Browser lists as a versioned product of the shot
+- **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
+  Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
+  above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
+  Project Browser lists things, versioned:
+  - **Hassan Project** (OBJ): finds the shot or asset, frame range, FPS and resolution; **Apply to
+    Scene** sets `$JOB`, `$PROJECT`, `$ENTITY`, `$SHOT` / `$ASSET`, `$CACHE`, `$RENDER` (scene
+    variables, saved with the hip) and the timeline; **Save Version** saves `_v003` → `_v004` with a
+    note the Project Browser shows (`cache/versions/…`, `hassan_hou/versions.py`)
+  - **Hassan Cache** (SOP): File Cache → `$CACHE/<name>/v<N>/<name>_v<N>.$F4.bgeo.sc` (a product)
+  - **Hassan Cache Load** (SOP): pick a product and a version (or Latest) of the cache folder
+  - **Hassan Render** (LOP): USD Render ROP (Karma, Arnold, …) →
+    `$RENDER/v###/<name>/<name>.$F4.exr` (media; each name is a layer), project resolution,
+    Scene Check before rendering
+  - **Hassan Publish** (LOP): the stage → `$CACHE/<name>/v###/<name>_v###.usd` (flattened) with a Karma
+    `thumbnail.jpg`; optionally copied into the library as a 3D asset with `<name>_preview.jpg`
+  - **Hassan Flipbook** (OBJ): OpenGL ROP → `$RENDER/<name>/v###/<name>.$F4.jpg` + MP4 (hffmpeg);
+    works in batch too
+  - **Hassan Scene Check** (OBJ, also a shelf tool; `hassan_hou/scene_check.py`): missing files,
+    absolute paths inside the project / library (fixed to `$JOB/…` / `$BACKPACK/…`), frame range / FPS,
+    variables, unversioned caches, renders about to overwrite a version
+  - **Hassan Camera** (OBJ): a camera rig at the project resolution (look through it; renderers use
+    `<node>/camera`)
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -109,6 +123,8 @@ OpenPBR.outColor ─────────────────────
 | **Stop Hassan** | Stop the server |
 | **Reload Hassan** | Reload all modules after `git pull` — no restart needed |
 | **Hassan Status** | Show current server status |
+| **Save Version** | Save the scene as its next version with a note (shown in the Project Browser) |
+| **Scene Check** | Check the scene (missing files, absolute paths, frame range, …) and fix what can be fixed |
 | **Build from Clipboard** | Paste a JSON payload and build a material manually |
 | **RS Node Diag** | List all available Redshift VOP node types — useful for debugging |
 
@@ -141,7 +157,11 @@ Moseng_Hassan/
       server.py                       # TCP server (daemon thread)
       material_builder.py             # Redshift network builder
       pipeline_ops.py                 # Scenes, cache imports, Solaris
-      project.py                      # The scene's project / shot (Hassan Project, Hassan Cache)
+      project.py                      # The scene's project / shot (pipeline HDAs)
+      versions.py                     # Save as next version + note (Project Browser notes)
+      scene_check.py                  # Scene Check
+      thumbnail.py                    # Karma thumbnails (Publish, Library Thumbnails TOP)
+      batch.py                        # Shot lists and batch tasks for the TOP HDAs
       protocol.py                     # Wire protocol helpers
 ```
 
@@ -207,13 +227,22 @@ MIT
   가려진 깊이에 따라 올리고, **Frustum**은 카메라 화면 밖(패딩 포함) 포인트를 지우거나 LOD Max로 둡니다.
   **Set LOD From Camera**(Solaris 또는 오브젝트 카메라)는 카메라 가까이 LOD Min, Far에서 LOD Max(식물의
   마지막 LOD)를 주고, 식물의 **Load Every LOD**(Var·LOD마다 프로토타입, `Var3_LOD2`)를 켭니다
-- **Hassan Project** OBJ와 **Hassan Cache** SOP(`otls/hassan_project.hda`, `otls/hassan_cache.hda`,
-  Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드)는 씬이 Moseng's Backpack 프로젝트의
-  어디에 있는지 읽습니다(hip 파일 위로 가장 가까운 `cache/pipeline.json` 폴더; `hassan_hou/project.py`).
-  Hassan Project는 샷/에셋과 프레임 범위·FPS·해상도를 찾고, **Apply to Scene**으로 `$JOB`, `$PROJECT`,
-  `$ENTITY`, `$SHOT` / `$ASSET`, `$CACHE`, `$RENDER`(씬 변수, hip에 저장)와 타임라인을 설정합니다.
-  Hassan Cache는 `$CACHE/<이름>/v<N>/<이름>_v<N>.$F4.bgeo.sc`로 쓰는 File Cache(Version Up / Latest,
-  디스크에 있는 버전 표시)이고, Project Browser가 이를 샷의 버전 있는 프로덕트로 보여 줍니다
+- **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
+  씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
+  `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
+  - **Hassan Project**(OBJ): 샷/에셋, 프레임 범위·FPS·해상도를 찾고 **Apply to Scene**으로 `$JOB`, `$PROJECT`,
+    `$ENTITY`, `$SHOT` / `$ASSET`, `$CACHE`, `$RENDER`(씬 변수, hip에 저장)와 타임라인 설정. **Save Version**은
+    `_v003` → `_v004`로 저장하고 메모를 Project Browser에 남김(`cache/versions/…`, `hassan_hou/versions.py`)
+  - **Hassan Cache**(SOP): File Cache → `$CACHE/<이름>/v<N>/<이름>_v<N>.$F4.bgeo.sc`(프로덕트)
+  - **Hassan Cache Load**(SOP): 캐시 폴더의 프로덕트와 버전(또는 Latest)을 골라 불러오기
+  - **Hassan Render**(LOP): USD Render ROP(Karma, Arnold 등) → `$RENDER/v###/<이름>/<이름>.$F4.exr`
+    (미디어; 이름마다 레이어), 프로젝트 해상도, 렌더 전 Scene Check
+  - **Hassan Publish**(LOP): 스테이지 → `$CACHE/<이름>/v###/<이름>_v###.usd`(flatten) + Karma `thumbnail.jpg`;
+    선택하면 라이브러리에 3D 에셋으로 복사(`<이름>_preview.jpg` 포함)
+  - **Hassan Flipbook**(OBJ): OpenGL ROP → `$RENDER/<이름>/v###/<이름>.$F4.jpg` + MP4(hffmpeg), 배치에서도 동작
+  - **Hassan Scene Check**(OBJ, 셸프 도구도 있음; `hassan_hou/scene_check.py`): 없는 파일, 프로젝트/라이브러리
+    안의 절대 경로(`$JOB/…` / `$BACKPACK/…`로 수정), 프레임 범위·FPS, 변수, 버전 없는 캐시, 덮어쓸 렌더 버전
+  - **Hassan Camera**(OBJ): 프로젝트 해상도의 카메라 리그(Look Through 가능; 렌더러는 `<노드>/camera` 사용)
 - Moseng's Backpack의 **Project Browser**와 연동(프로토콜 2): 열려 있는 씬을 알려 주고, 다음 버전으로
   저장하고, 버전을 열고, 캐시를 `/obj`(File / Alembic / USD Import SOP) 또는 Solaris `/stage`
   (USD·Alembic·bgeo는 Reference LOP, VDB는 Volume LOP, 그 외는 SOP Create LOP)로 가져옵니다
@@ -274,6 +303,8 @@ OpenPBR.outColor ─────────────────────
 | **Stop Hassan** | 서버 중지 |
 | **Reload Hassan** | `git pull` 후 모듈 리로드 — Houdini 재시작 불필요 |
 | **Hassan Status** | 현재 서버 상태 표시 |
+| **Save Version** | 메모와 함께 다음 버전으로 저장 (Project Browser에 표시) |
+| **Scene Check** | 씬 점검(없는 파일, 절대 경로, 프레임 범위 등)과 자동 수정 |
 | **Build from Clipboard** | JSON 페이로드를 붙여넣어 수동으로 머티리얼 빌드 |
 | **RS Node Diag** | 사용 가능한 Redshift VOP 노드 타입 목록 표시 — 디버깅에 유용 |
 
