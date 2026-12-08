@@ -198,15 +198,16 @@ def check() -> list:
     if not job:
         issues.append(Issue(INFO, "No Moseng's Backpack project above %s" % os.path.dirname(hip)))
     else:
+        want = project.settings()   # the Hassan Project node's, else the project's
         start, end = (int(f) for f in hou.playbar.frameRange())
-        if (start, end) != tuple(ctx["range"]):
-            def fix_range(r=ctx["range"], fps=ctx["fps"]):
+        if (start, end) != tuple(want["range"]):
+            def fix_range(r=want["range"], fps=want["fps"]):
                 project.apply_timeline(fps, r[0], r[1])
             issues.append(Issue(WARNING, "Frame range %d-%d, the project says %d-%d"
-                                % (start, end, ctx["range"][0], ctx["range"][1]), fix=fix_range))
-        if abs(hou.fps() - ctx["fps"]) > 1e-3:
-            issues.append(Issue(WARNING, "FPS %g, the project says %g" % (hou.fps(), ctx["fps"]),
-                                fix=lambda fps=ctx["fps"]: hou.setFps(fps)))
+                                % (start, end, want["range"][0], want["range"][1]), fix=fix_range))
+        if abs(hou.fps() - want["fps"]) > 1e-3:
+            issues.append(Issue(WARNING, "FPS %g, the project says %g" % (hou.fps(), want["fps"]),
+                                fix=lambda fps=want["fps"]: hou.setFps(fps)))
         wrong = [v for v, want in (("JOB", job), ("CACHE", ctx["cache"]), ("RENDER", ctx["render"]))
                  if _norm(project.variable(v) or "") != _norm(want)]
         if wrong:

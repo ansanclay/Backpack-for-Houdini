@@ -115,6 +115,33 @@ def save_next(comment: str = "") -> str:
     return target
 
 
+def number_of(path: str) -> int:
+    """3 for …_v003.hip (…_v003_02.hip too), 0 without a version."""
+    m = _parse(_stem(path))
+    return int(m["major"]) if m else 0
+
+
+def siblings(path: str) -> dict:
+    """{version number: file} of the Houdini scenes of `path`'s version
+    group in its folder (Shot_010_v001.hip, Shot_010_v002.hiplc, …; the
+    first file of a number, backups left out). `path` need not exist."""
+    found = {}
+    if not path:
+        return found
+    folder = os.path.dirname(path)
+    group = group_of(path)
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return found
+    for name in names:
+        if project.full_ext(name) not in project.HIP_EXTS or "_bak" in name.lower():
+            continue
+        if group_of(name) == group and number_of(name):
+            found.setdefault(number_of(name), folder + "/" + name)
+    return dict(sorted(found.items()))
+
+
 def notes(path: str) -> dict:
     """Every recorded note of `path`'s group: {label: info}."""
     root = project.find_root(os.path.dirname(path))

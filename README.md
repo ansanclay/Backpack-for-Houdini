@@ -50,10 +50,16 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
   Project Browser lists things, versioned:
-  - **Hassan Project** (OBJ): finds the shot or asset, frame range, FPS and resolution; **Apply to
-    Scene** sets `$JOB`, `$PROJECT`, `$ENTITY`, `$SHOT` / `$ASSET`, `$CACHE`, `$RENDER` (scene
-    variables, saved with the hip) and the timeline; **Save Version** saves `_v003` → `_v004` with a
-    note the Project Browser shows (`cache/versions/…`, `hassan_hou/versions.py`)
+  - **Hassan Project** (OBJ; TD Globals' features for a Backpack project), three tabs:
+    - **Project**: pick Projects Folder / Project / Shot or Asset / Work Version (`0001`) / Scene
+      Version from what is on disk (Version Up for both); **Save File** saves the scene there (a new
+      shot goes into `pipeline.json`, a plain folder becomes a project), **Load File** opens it;
+      **Save Version** saves `_v003` → `_v004` with a note the Project Browser shows
+      (`cache/versions/…`, `hassan_hou/versions.py`)
+    - **Scene**: FPS, Start/End (applied as it changes), resolution with presets, renderer, shutter
+      angle — Hassan Render / Flipbook / Camera and Scene Check take them from this node
+    - **Storage**: asset / cache / render folders; **Set Variables** sets `$JOB`, `$PROJECT`,
+      `$ENTITY`, `$SHOT` / `$ASSET`, `$ASSETS`, `$CACHE`, `$RENDER` (scene variables, saved with the hip)
   - **Hassan Cache** (SOP): File Cache → `$CACHE/<name>/v<N>/<name>_v<N>.$F4.bgeo.sc` (a product)
   - **Hassan Cache Load** (SOP): pick a product and a version (or Latest) of the cache folder
   - **Hassan Render** (LOP): USD Render ROP (Karma, Arnold, …) →
@@ -321,9 +327,15 @@ MIT
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
-  - **Hassan Project**(OBJ): 샷/에셋, 프레임 범위·FPS·해상도를 찾고 **Apply to Scene**으로 `$JOB`, `$PROJECT`,
-    `$ENTITY`, `$SHOT` / `$ASSET`, `$CACHE`, `$RENDER`(씬 변수, hip에 저장)와 타임라인 설정. **Save Version**은
-    `_v003` → `_v004`로 저장하고 메모를 Project Browser에 남김(`cache/versions/…`, `hassan_hou/versions.py`)
+  - **Hassan Project**(OBJ; TD Globals의 기능을 Backpack 프로젝트용으로), 탭 세 개:
+    - **Project**: Projects Folder / Project / 샷·에셋 / Work Version(`0001`) / Scene Version을 디스크에 있는
+      것에서 고르기(둘 다 Version Up). **Save File**은 그 위치에 저장(새 샷은 `pipeline.json`에 추가, 일반 폴더는
+      프로젝트가 됨), **Load File**은 열기. **Save Version**은 `_v003` → `_v004`로 저장하고 메모를 Project
+      Browser에 남김(`cache/versions/…`, `hassan_hou/versions.py`)
+    - **Scene**: FPS, Start/End(바꾸면 바로 적용), 해상도와 프리셋, 렌더러, 셔터 각도 — Hassan Render / Flipbook
+      / Camera와 Scene Check가 이 노드의 값을 씀
+    - **Storage**: 에셋 / 캐시 / 렌더 폴더. **Set Variables**는 `$JOB`, `$PROJECT`, `$ENTITY`, `$SHOT` / `$ASSET`,
+      `$ASSETS`, `$CACHE`, `$RENDER`(씬 변수, hip에 저장) 설정
   - **Hassan Cache**(SOP): File Cache → `$CACHE/<이름>/v<N>/<이름>_v<N>.$F4.bgeo.sc`(프로덕트)
   - **Hassan Cache Load**(SOP): 캐시 폴더의 프로덕트와 버전(또는 Latest)을 골라 불러오기
   - **Hassan Render**(LOP): USD Render ROP(Karma, Arnold 등) → `$RENDER/v###/<이름>/<이름>.$F4.exr`

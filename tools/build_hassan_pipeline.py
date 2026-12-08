@@ -193,58 +193,224 @@ def _link(inner, node, names):
 
 
 # ── Hassan Project ────────────────────────────────────────────────────────────
+#
+# TD Globals (Pype's td::Globals) for a Moseng's Backpack project: Project
+# (pick a project / shot / versions, Save File, Load File), Scene (frame
+# range, resolution, renderer, shutter) and Storage (folders → variables).
 
 PROJECT_MODULE = '''import os
 
-from hassan_hou import project, versions
+from hassan_hou import messages, project, versions
 
 
 def _status(message, warning=False):
     """Warnings open a dialog, the rest goes to the status bar."""
-    from hassan_hou import messages
     (messages.warning if warning else messages.status)(message, "Hassan Project")
 
 
-def detect(node):
-    """Fill the parameters from the scene's project (cache/pipeline.json)."""
-    ctx = project.context()
-    node.parm("root").set(ctx["root"])
+def _ask(text, yes):
+    """A yes / Cancel question; without a UI the answer is no."""
+    if not hou.isUIAvailable():
+        _status(text + " (no UI to ask: not done)", True)
+        return False
+    return hou.ui.displayMessage(text, buttons=(yes, "Cancel"), severity=hou.severityType.Warning,
+                                 default_choice=1, close_choice=1, title="Hassan Project") == 0
+
+
+def _folders(folder):
+    try:
+        return sorted(n for n in os.listdir(folder) if n[:1] != "." and os.path.isdir(os.path.join(folder, n)))
+    except OSError:
+        return []
+
+
+def _root(node):
+    """The project folder: Projects Folder / Project."""
+    parent, name = node.evalParm("projects_dir").strip(), node.evalParm("project").strip()
+    return project._slash(os.path.join(parent, name)) if parent and name else ""
+
+
+def _kind(node):
+    kind = node.parm("kind").evalAsString()
+    return "" if kind == "none" else kind
+
+
+def _entity_folder(node):
+    root, kind, entity = _root(node), _kind(node), node.evalParm("entity").strip()
+    return project.entity_folder(root, kind, entity) if root and kind and entity else ""
+
+
+def scene_file(node, version=0):
+    """The scene file the Project tab points at (Scene Version, or `version`)."""
+    root, kind, entity = _root(node), _kind(node), node.evalParm("entity").strip()
+    if not (root and kind and entity):
+        return ""
+    return project.scene_file(root, kind, entity, node.evalParm("work").strip(),
+                              version or node.evalParm("scene_version"))
+
+
+def projects_dir_menu(node):
+    """The folder and the folders in it."""
+    folder = project._slash(node.evalParm("projects_dir"))
+    if not os.path.isdir(folder):
+        return []
+    items = [folder, folder]
+    for name in _folders(folder):
+        items += [folder + "/" + name] * 2
+    return items
+
+
+def project_menu(node):
+    folder = node.evalParm("projects_dir")
+    items = []
+    for name in _folders(folder):
+        known = os.path.isfile(os.path.join(folder, name, "cache", "pipeline.json"))
+        items += [name, name if known else name + "   (not a project yet)"]
+    return items
+
+
+def entity_menu(node):
+    root, kind = _root(node), _kind(node)
+    items = []
+    for name in project.entities(root, kind) if root and kind else []:
+        items += [name, name]
+    return items
+
+
+def work_menu(node):
+    items = []
+    for name in _folders(_entity_folder(node)):
+        if name.isdigit():
+            items += [name, name]
+    return items
+
+
+def scene_version_menu(node):
+    items = []
+    for number, path in versions.siblings(scene_file(node)).items():
+        items += [str(number), os.path.basename(path)]
+    return items
+
+
+def _fill(node, ctx):
+    """Type, name and storage folders of the scene at `ctx`."""
     node.parm("kind").set(ctx["kind"] or "none")
     node.parm("entity").set(ctx["entity"])
+    node.parm("assets").set(ctx["assets"])
     node.parm("cache").set(ctx["cache"])
     node.parm("render").set(ctx["render"])
+
+
+def _settings(node, ctx):
     node.parm("fps").set(ctx["fps"])
     node.parmTuple("frange").set(ctx["range"])
     node.parmTuple("res").set(ctx["resolution"])
+
+
+def detect(node):
+    """Everything from the open scene's place in its project."""
+    hip = hou.hipFile.path()
+    ctx = project.context(hip)
+    _settings(node, ctx)
     if not ctx["root"]:
+        for name in ("assets", "cache", "render"):   # Type and Name stay for picking a shot
+            node.parm(name).set(ctx[name])
         _status("no cache/pipeline.json above this scene; using folders next to the hip file.", True)
+        return
+    _fill(node, ctx)
+    node.parm("projects_dir").set(os.path.dirname(ctx["root"]))
+    node.parm("project").set(ctx["project"])
+    if ctx["entity"]:
+        rel = os.path.relpath(os.path.dirname(hip), project.entity_folder(ctx["root"], ctx["kind"], ctx["entity"]))
+        work = os.path.normpath(rel).split(os.sep)[0]
+        if work.isdigit():
+            node.parm("work").set(work)
+    if versions.number_of(hip):
+        node.parm("scene_version").set(versions.number_of(hip))
 
 
-def _ctx(node):
-    kind = node.parm("kind").evalAsString()
-    return {
-        "root": node.evalParm("root"),
-        "kind": "" if kind == "none" else kind,
-        "entity": node.evalParm("entity"),
-        "cache": node.evalParm("cache"),
-        "render": node.evalParm("render"),
-    }
+def target_changed(node):
+    """Another project, type or shot / asset: its folders and settings."""
+    path = scene_file(node)
+    ctx = project.context(path) if path else None
+    if ctx and ctx["root"]:
+        _fill(node, ctx)
+        _settings(node, ctx)
 
 
-def apply(node):
-    """Scene variables, FPS and frame range."""
-    values = project.set_variables(_ctx(node))
+def work_up(node):
+    """The work folder after every one on disk (0001 → 0002)."""
+    current = node.evalParm("work").strip()
+    found = [int(n) for n in _folders(_entity_folder(node)) if n.isdigit()]
+    number = max(found + [int(current) - 1 if current.isdigit() else 0]) + 1
+    node.parm("work").set(str(number).zfill(max(len(current), 4)))
+
+
+def scene_version_up(node):
+    """The scene version after every one on disk."""
+    found = list(versions.siblings(scene_file(node)))
+    node.parm("scene_version").set(max(found + [node.evalParm("scene_version") - 1]) + 1)
+
+
+def save_file(node):
+    """Save the scene as Scene File. The folders, the project settings and
+    the shot / asset entry are made when missing; the variables and the
+    timeline are set first, so the file has them."""
+    root, kind, entity = _root(node), _kind(node), node.evalParm("entity").strip()
+    if not root:
+        _status("pick the Projects Folder and the Project first.", True)
+        return
+    if not kind or not entity:
+        _status("pick a shot or an asset (Type and Name) first.", True)
+        return
+    path = scene_file(node)
+    there = versions.siblings(path).get(node.evalParm("scene_version"))
+    if there and not _ask("%s is already there. Overwrite it?" % os.path.basename(there), "Overwrite"):
+        return
     start, end = node.evalParmTuple("frange")
-    if node.evalParm("apply_timeline"):
-        project.apply_timeline(node.evalParm("fps"), start, end)
-    _status(", ".join("$%s" % k for k, v in values.items() if v) + " set")
+    done = project.register(root, kind, entity, (start, end), node.evalParm("fps"), node.evalParmTuple("res"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ctx = project.context(path)
+    _fill(node, ctx)
+    project.set_variables(ctx)
+    project.apply_timeline(node.evalParm("fps"), start, end)
+    note = node.evalParm("note")
+    node.parm("note").set("")
+    hou.hipFile.save(path)
+    if note:
+        versions.record(path, note)
+    extra = {"project": "; %s is a Moseng's Backpack project now" % os.path.basename(root),
+             "entity": "; %s added to the project" % entity}.get(done, "")
+    _status("saved " + os.path.basename(path) + extra)
+
+
+def load_file(node):
+    """Open Scene File."""
+    path = versions.siblings(scene_file(node)).get(node.evalParm("scene_version"))
+    if not path:
+        _status("%s is not there." % (scene_file(node) or "The scene file"), True)
+        return
+    if not hou.isUIAvailable():
+        hou.hipFile.load(path, suppress_save_prompt=True)
+        return
+    import hdefereval
+    hdefereval.executeDeferred(_load, path)   # after this callback: loading replaces this node
+
+
+def _load(path):
+    try:
+        hou.hipFile.load(path)
+    except hou.OperationInterrupted:
+        pass
+    except Exception as exc:
+        messages.report(exc, "Hassan Project")
 
 
 def save_version(node):
     """Save the scene as its next version with the note (Moseng's
     Backpack shows the note next to the version)."""
     if hou.hipFile.isNewFile():
-        _status("save the scene once first (File > Save As).", True)
+        _status("save the scene once first (Save File, or File > Save As).", True)
         return
     note = node.evalParm("note")
     node.parm("note").set("")
@@ -261,8 +427,42 @@ def last_note(node):
     return "%s: %s (%s)" % (label, info.get("comment") or "-", info.get("user", ""))
 
 
+def set_frame_range(node):
+    """The scene's FPS and frame range."""
+    start, end = node.evalParmTuple("frange")
+    project.apply_timeline(node.evalParm("fps"), start, end)
+    _status("%g fps, frames %d-%d" % (node.evalParm("fps"), start, end))
+
+
+def set_resolution(node):
+    width, height = node.evalParm("res_preset").split("x")
+    node.parmTuple("res").set((int(width), int(height)))
+
+
+def _ctx(node):
+    return {"root": _root(node), "kind": _kind(node), "entity": node.evalParm("entity").strip(),
+            "assets": node.evalParm("assets"), "cache": node.evalParm("cache"), "render": node.evalParm("render")}
+
+
+def _set(node):
+    values = project.set_variables(_ctx(node))
+    return ", ".join("$%s" % k for k, v in values.items() if v) + " set"
+
+
+def set_variables(node):
+    _status(_set(node))
+
+
+def apply(node):
+    """Set Variables and Set Frame Range."""
+    text = _set(node)
+    start, end = node.evalParmTuple("frange")
+    project.apply_timeline(node.evalParm("fps"), start, end)
+    _status(text + "; %g fps, frames %d-%d" % (node.evalParm("fps"), start, end))
+
+
 def open_root(node):
-    project.open_folder(node.evalParm("root") or hou.text.expandString("$HIP"))
+    project.open_folder(_root(node) or hou.text.expandString("$HIP"))
 
 
 def open_cache(node):
@@ -279,72 +479,177 @@ PROJECT_HELP = """= Hassan Project =
 #context: obj
 #internal: hassan::project
 
-\"\"\"The scene's shot or asset in a Moseng's Backpack project: scene variables, FPS, frame range and versions.\"\"\"
+\"\"\"The scene's project, shot and settings: opens and saves shot scenes, sets scene variables, FPS, frame range and resolution.\"\"\"
 
-On creation it reads the project: the nearest folder above the hip file
-with `cache/pipeline.json` (Moseng's Backpack's Project Browser writes it).
-The shot or asset is the folder inside a scenes / assets folder
-(`work/<shot>/0001/hip/<project>_<shot>_v001.hip`); its frame range comes
-from the project settings.
+On creation it reads the open scene's place in its project (__Detect from
+Scene__ reads it again): the nearest folder above the hip file with
+`cache/pipeline.json` (Moseng's Backpack's Project Browser writes it), the
+shot or asset folder inside a scenes / assets folder, and the versions:
 
-__Apply to Scene__ sets scene variables (saved with the hip file):
+`<Projects Folder>/<Project>/work/<shot>/<Work Version>/hip/<project>_<shot>_v<Scene Version>.hip`
+
+__Apply to Scene__ does __Set Variables__ and __Set Frame Range__.
+
+== Project ==
+
+Projects Folder, Project, Type, Name, Work Version, Scene Version:
+    Pick from the folders and files on disk, or type a new one. Picking a
+    project, type or shot reads its folders, FPS, frame range and
+    resolution. __Version Up__ takes the next version after every one on disk.
+Scene File:
+    The file they point at (`.hiplc` with an Indie license).
+__Save File__:
+    Saves the scene as Scene File (asks before overwriting), after setting
+    the variables and the timeline so the file has them. A new shot or
+    asset goes into the project's settings with this frame range; a folder
+    without `cache/pipeline.json` becomes a Moseng's Backpack project.
+    __Note__ is recorded with the version.
+__Load File__:
+    Opens Scene File.
+__Save Version__:
+    Saves the open scene as its next version (`_v003` → `_v004`) and
+    records __Note__ where the Project Browser shows it
+    (`cache/versions/<scene folder>/<name>_#v#.json`).
+
+== Scene ==
+
+__Start/End__ sets the scene's frame range as soon as it changes; __Set
+Frame Range__ sets FPS and frame range. Resolution (with presets), Renderer
+and Shutter Angle are the scene's: Hassan Render takes the resolution
+(and the renderer when placed), Hassan Flipbook the resolution, Hassan
+Camera the resolution and shutter (__Resolution from Project__), and Hassan
+Scene Check checks FPS and frame range against this node. Other nodes can
+reference them: `ch("/obj/<this>/resx")`.
+
+== Storage ==
+
+__Set Variables__ sets scene variables (saved with the hip file):
 
 `$JOB`, `$PROJECT`:
     The project folder.
 `$ENTITY`, `$SHOT` or `$ASSET`:
     The shot or asset name.
+`$ASSETS`:
+    The project's asset folder.
 `$CACHE`:
     The shot's cache folder (`<project>/bake/<shot>`); Hassan Cache writes there.
 `$RENDER`:
     The shot's render folder: Hassan Render writes `$RENDER/v001/beauty/beauty.$F4.exr`
     and Moseng's Backpack lists it as media with its version and layers.
-
-and, with __Set FPS and Frame Range__, the scene FPS and frame range.
-
-__Save Version__ saves the scene as its next version (`_v003` → `_v004`) and
-records the note where the Project Browser shows it
-(`cache/versions/<scene folder>/<name>_#v#.json`).
 """
+
+# TD Globals' resolution presets, then more.
+RESOLUTIONS = (
+    ("2048x1556", "Film 2K - 2048x1556"), ("1024x778", "Film 1K - 1024x778"), ("512x389", "Film 512 - 512x389"),
+    ("1920x1080", "HD 1080"), ("960x540", "HD 540"), ("2048x1240", "2K gnk - 2048x1240"),
+    ("1024x620", "1K gnk - 1024x620"), ("1280x720", "HD 720"), ("3840x2160", "UHD 4K"), ("4096x2160", "DCI 4K"),
+    ("2048x1080", "DCI 2K"),
+)
+
+
+def _menu(t, func):
+    """A menu of the asset module's `func(node)` beside the field."""
+    t.setItemGeneratorScript('kwargs["node"].hdaModule().%s(kwargs["node"])' % func)   # one line: an expression
+    t.setItemGeneratorScriptLanguage(hou.scriptLanguage.Python)
+    t.setMenuType(hou.menuType.StringReplace)
+    return t
 
 
 def _project_parms():
     g = hou.ParmTemplateGroup()
     g.append(_button("detect", "Detect from Scene", "detect",
-                     "Read the project, shot and settings again from the hip file's location."))
-    g.append(hou.StringParmTemplate("root", "Project", 1, string_type=hou.stringParmType.FileReference,
-                                    file_type=hou.fileType.Directory))
-    g.append(hou.MenuParmTemplate("kind", "Type", ("shot", "asset", "none"), ("Shot", "Asset", "None")))
-    g.append(_p(hou.StringParmTemplate, "entity", "Name", 1, disable_when="{ kind == none }"))
-    g.append(_folder_parm("cache", "Cache Folder", "Becomes $CACHE."))
-    g.append(_folder_parm("render", "Render Folder", "Becomes $RENDER."))
-    g.append(hou.SeparatorParmTemplate("sep1"))
-    g.append(hou.FloatParmTemplate("fps", "FPS", 1, default_value=(24,), min=1, max=120))
-    g.append(hou.IntParmTemplate("frange", "Frame Range", 2, default_value=(1001, 1100)))
-    g.append(hou.IntParmTemplate("res", "Resolution", 2, default_value=(1920, 1080),
-                                 help="From the project settings; reference it in cameras: "
-                                      'ch("/obj/<this>/resx").'))
-    g.append(hou.ToggleParmTemplate("apply_timeline", "Set FPS and Frame Range", default_value=True))
-    g.append(_button("apply", "Apply to Scene", "apply",
-                     "Set $JOB, $PROJECT, $ENTITY, $SHOT / $ASSET, $CACHE, $RENDER (and the timeline)."))
-    g.append(hou.SeparatorParmTemplate("sep2"))
-    g.append(hou.StringParmTemplate("note", "Note", 1, tags={"editor": "1", "editorlines": "2-6"},
-                                    help="What the next version is for."))
-    g.append(_button("save_version", "Save Version", "save_version",
-                     "Save the scene as its next version and record the note."))
-    g.append(_p(hou.StringParmTemplate, "last_note", "This Version", 1,
-                default_expression=("hou.phm().last_note(hou.pwd())",),
-                default_expression_language=(hou.scriptLanguage.Python,), disable_when=READ_ONLY))
-    g.append(hou.SeparatorParmTemplate("sep3"))
-    g.append(_button("open_root", "Open Project Folder", "open_root", join=True))
-    g.append(_button("open_cache", "Open Cache Folder", "open_cache", join=True))
-    g.append(_button("open_render", "Open Render Folder", "open_render"))
+                     "Read the project, shot, versions and settings again from the hip file's location.", join=True))
+    g.append(_button("apply", "Apply to Scene", "apply", "Set Variables and Set Frame Range."))
+
+    tab = hou.FolderParmTemplate("project_tab", "Project", folder_type=hou.folderType.Tabs)
+    tab.addParmTemplate(_menu(hou.StringParmTemplate(
+        "projects_dir", "Projects Folder", 1, string_type=hou.stringParmType.FileReference,
+        file_type=hou.fileType.Directory, help="The folder with the projects."), "projects_dir_menu"))
+    tab.addParmTemplate(_callback(_menu(hou.StringParmTemplate(
+        "project", "Project", 1, help="A project folder (with cache/pipeline.json; Save File makes one)."),
+        "project_menu"), "target_changed"))
+    tab.addParmTemplate(_callback(hou.MenuParmTemplate("kind", "Type", ("shot", "asset", "none"),
+                                                       ("Shot", "Asset", "None")), "target_changed"))
+    tab.addParmTemplate(_callback(_menu(_p(hou.StringParmTemplate, "entity", "Name", 1,
+                                           disable_when="{ kind == none }", help="The shot or asset."),
+                                        "entity_menu"), "target_changed"))
+    work = _menu(hou.StringParmTemplate("work", "Work Version", 1, default_value=("0001",),
+                                        help="The numbered folder in the shot folder (0001)."), "work_menu")
+    work.setJoinWithNext(True)
+    tab.addParmTemplate(work)
+    tab.addParmTemplate(_button("work_up", "Version Up", "work_up", "The work folder after every one on disk."))
+    ver = _menu(hou.IntParmTemplate("scene_version", "Scene Version", 1, default_value=(1,), min=1, max=999,
+                                    min_is_strict=True), "scene_version_menu")
+    ver.setJoinWithNext(True)
+    tab.addParmTemplate(ver)
+    tab.addParmTemplate(_button("scene_version_up", "Version Up", "scene_version_up",
+                                "The scene version after every one on disk."))
+    tab.addParmTemplate(_p(hou.StringParmTemplate, "scene_file", "Scene File", 1,
+                           default_expression=("hou.phm().scene_file(hou.pwd())",),
+                           default_expression_language=(hou.scriptLanguage.Python,), disable_when=READ_ONLY))
+    tab.addParmTemplate(_button("save_file", "Save File", "save_file", "Save the scene as Scene File.", join=True))
+    tab.addParmTemplate(_button("load_file", "Load File", "load_file", "Open Scene File."))
+    tab.addParmTemplate(hou.SeparatorParmTemplate("sep1"))
+    tab.addParmTemplate(hou.StringParmTemplate("note", "Note", 1, tags={"editor": "1", "editorlines": "2-6"},
+                                               help="What the next version is for."))
+    tab.addParmTemplate(_button("save_version", "Save Version", "save_version",
+                                "Save the scene as its next version and record the note."))
+    tab.addParmTemplate(_p(hou.StringParmTemplate, "last_note", "This Version", 1,
+                           default_expression=("hou.phm().last_note(hou.pwd())",),
+                           default_expression_language=(hou.scriptLanguage.Python,), disable_when=READ_ONLY))
+    tab.addParmTemplate(hou.SeparatorParmTemplate("sep2"))
+    tab.addParmTemplate(_button("open_root", "Open Project Folder", "open_root"))
+    g.append(tab)
+
+    scene = hou.FolderParmTemplate("scene_tab", "Scene", folder_type=hou.folderType.Tabs)
+    scene.addParmTemplate(hou.FloatParmTemplate("fps", "FPS", 1, default_value=(24,), min=1, max=120))
+    scene.addParmTemplate(_callback(hou.IntParmTemplate(
+        "frange", "Start/End", 2, default_value=(1001, 1100),
+        help="Sets the scene's frame range as soon as it changes."), "set_frame_range"))
+    scene.addParmTemplate(_button("set_frame_range", "Set Frame Range", "set_frame_range",
+                                  "Set the scene's FPS and frame range."))
+    scene.addParmTemplate(hou.SeparatorParmTemplate("sep3"))
+    res = hou.IntParmTemplate("res", "Resolution", 2, default_value=(1920, 1080),
+                              help="Hassan Render, Flipbook and Camera take it; reference it elsewhere: "
+                                   'ch("/obj/<this>/resx").')
+    res.setJoinWithNext(True)
+    scene.addParmTemplate(res)
+    preset = _callback(hou.StringParmTemplate("res_preset", "Preset", 1, default_value=("1920x1080",),
+                                              menu_items=[r[0] for r in RESOLUTIONS],
+                                              menu_labels=[r[1] for r in RESOLUTIONS],
+                                              menu_type=hou.menuType.Mini), "set_resolution")
+    preset.hideLabel(True)
+    scene.addParmTemplate(preset)
+    scene.addParmTemplate(hou.StringParmTemplate("renderer", "Renderer", 1, default_value=("BRAY_HdKarma",),
+                                                 menu_type=hou.menuType.Normal, item_generator_script=RENDERER_MENU,
+                                                 item_generator_script_language=hou.scriptLanguage.Python,
+                                                 help="Hassan Render placed in this scene starts with it."))
+    scene.addParmTemplate(hou.FloatParmTemplate("shutter_angle", "Shutter Angle", 1, default_value=(180,), min=0,
+                                                max=360, help="Hassan Camera's shutter (180 = half a frame)."))
+    g.append(scene)
+
+    storage = hou.FolderParmTemplate("storage_tab", "Storage", folder_type=hou.folderType.Tabs)
+    storage.addParmTemplate(_folder_parm("assets", "Asset Folder", "Becomes $ASSETS."))
+    storage.addParmTemplate(_folder_parm("cache", "Cache Folder", "Becomes $CACHE."))
+    storage.addParmTemplate(_folder_parm("render", "Render Folder", "Becomes $RENDER."))
+    storage.addParmTemplate(hou.SeparatorParmTemplate("sep4"))
+    storage.addParmTemplate(_button("set_variables", "Set Variables", "set_variables",
+                                    "Set $JOB, $PROJECT, $ENTITY, $SHOT / $ASSET, $ASSETS, $CACHE, $RENDER."))
+    storage.addParmTemplate(_button("open_cache", "Open Cache Folder", "open_cache", join=True))
+    storage.addParmTemplate(_button("open_render", "Open Render Folder", "open_render"))
+    g.append(storage)
     return g
 
 
 def build_project() -> str:
     sub = hou.node("/obj").createNode("subnet", "hassan_project")
+    group = sub.parmTemplateGroup()
+    group.hideFolder("Transform", True)   # as in TD Globals: only its own tabs show
+    group.hideFolder("Subnet", True)
+    for t in _project_parms().entries():
+        group.append(t)
     return _asset(sub, "hassan::project", "hassan_project.hda", "Hassan Project", "MISC_folder",
-                  _project_parms(), PROJECT_MODULE, PROJECT_HELP, ON_CREATED_DETECT)
+                  group, PROJECT_MODULE, PROJECT_HELP, ON_CREATED_DETECT)
 
 
 # ── Hassan Cache ──────────────────────────────────────────────────────────────
@@ -596,10 +901,13 @@ _VFMT = "v%03d"
 def detect(node):
     node.parm("render_dir").set("$RENDER" if project.variable("RENDER") else project.context()["render"])
     from_project(node)
+    renderer = project.settings()["renderer"]   # the scene's Hassan Project
+    if renderer:
+        node.parm("renderer").set(renderer)
 
 
 def from_project(node):
-    node.parmTuple("res").set(project.context()["resolution"])
+    node.parmTuple("res").set(project.settings()["resolution"])
 
 
 def _versions_folder(node):
@@ -653,7 +961,8 @@ The Render Folder is `$RENDER` when the scene has it (Hassan Project), else
 the shot's render folder. Moseng's Backpack's Project Browser shows the
 render with its versions; each Name in a version (beauty, fx, …) is a layer.
 
-__Resolution__ comes from the project settings. __Check Scene First__ runs
+__Resolution__ (and, when placed, __Renderer__) comes from the scene's
+Hassan Project, else the project settings. __Check Scene First__ runs
 Hassan Scene Check before rendering (missing files, frame range, versions).
 
 __Submit to Deadline__ saves the scene and submits a Deadline job that
@@ -857,7 +1166,7 @@ def detect(node):
 
 
 def from_project(node):
-    node.parmTuple("res").set(project.context()["resolution"])
+    node.parmTuple("res").set(project.settings()["resolution"])
 
 
 def _versions_folder(node):
@@ -1016,16 +1325,20 @@ def build_scene_check() -> str:
 # ── Hassan Camera ─────────────────────────────────────────────────────────────
 
 # Camera parameters the asset shows (by parm name; tuples such as resx/resy come whole).
-CAMERA_PARMS = ("resx", "aspect", "projection", "focal", "aperture", "orthowidth", "near", "far", "focus", "fstop")
+CAMERA_PARMS = ("resx", "aspect", "projection", "focal", "aperture", "orthowidth", "near", "far", "focus", "fstop",
+                "shutter")
 
 CAMERA_MODULE = '''from hassan_hou import project
 
 
 def from_project(node):
-    """Resolution from the project settings."""
-    resx, resy = project.context()["resolution"]
+    """Resolution (and shutter) from the scene's Hassan Project, else the project settings."""
+    settings = project.settings()
+    resx, resy = settings["resolution"]
     node.parm("resx").set(resx)
     node.parm("resy").set(resy)
+    if settings["shutter"] is not None:
+        node.parm("shutter").set(settings["shutter"])
 
 
 def look_through(node):
@@ -1044,8 +1357,9 @@ CAMERA_HELP = """= Hassan Camera =
 
 \"\"\"A camera with the project's resolution.\"\"\"
 
-On creation the resolution comes from the project settings
-(`cache/pipeline.json`; __From Project__ reads it again). Look through it
+On creation the resolution and shutter come from the scene's Hassan
+Project (its Shutter Angle), else the resolution from the project settings
+(`cache/pipeline.json`; __Resolution from Project__ reads them again). Look through it
 like a camera (its representative node is the camera inside). Renderers and
 Solaris take the camera inside: `<this node>/camera`.
 """

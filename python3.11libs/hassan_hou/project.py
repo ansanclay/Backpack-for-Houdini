@@ -20,9 +20,14 @@ SCENE_NAMES = ["work", "scenes", "scene", "02_Scenes", "hip"]
 ASSET_NAMES = ["asset", "assets", "01_Assets"]
 CACHE_NAMES = ["bake", "geo", "cache", "caches", "vdb", "sim", "rsProxy", "03_Caches", "06_Exports"]
 RENDER_NAMES = ["render", "renders", "output", "04_Renders", "playblast", "flipbook"]
+REFERENCE_NAMES = ["ref", "refs", "reference", "references", "05_References"]
+DEPARTMENTS = ["Layout", "Anim", "FX", "Lighting", "Comp"]
+# Where a scene goes in its shot / asset folder (config.rs DEFAULT_SCENE_PATTERN).
+SCENE_PATTERN = "0001/{dcc}/{project}_{entity}_{version}.{ext}"
+HIP_EXTS = (".hip", ".hiplc", ".hipnc")
 
 # Scene variables the Hassan Project node sets (saved with the hip file).
-VARIABLES = ("JOB", "PROJECT", "ENTITY", "SHOT", "ASSET", "CACHE", "RENDER")
+VARIABLES = ("JOB", "PROJECT", "ENTITY", "SHOT", "ASSET", "ASSETS", "CACHE", "RENDER")
 
 
 def _slash(path: str) -> str:
@@ -56,7 +61,8 @@ def _role_folder(root: str, entries: list) -> str:
     for entry in entries:
         if "/" in entry and os.path.isdir(os.path.join(root, entry)):
             return _slash(os.path.join(root, entry))
-    names = {n.lower(): n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))}
+    names = {n.lower(): n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))} \
+        if os.path.isdir(root) else {}
     for entry in entries:
         if "/" not in entry and entry.lower() in names:
             return _slash(os.path.join(root, names[entry.lower()]))
@@ -85,7 +91,7 @@ def context(hip: str = None) -> dict:
     if root is None:
         return {
             "root": "", "project": "", "kind": "", "entity": "",
-            "cache": "$HIP/geo", "render": "$HIP/render",
+            "assets": "$HIP/asset", "cache": "$HIP/geo", "render": "$HIP/render",
             "fps": hou.fps(), "range": tuple(int(f) for f in hou.playbar.frameRange()),
             "resolution": (1920, 1080),
         }
@@ -104,6 +110,7 @@ def context(hip: str = None) -> dict:
         "project": os.path.basename(root),
         "kind": kind,
         "entity": entity,
+        "assets": _role_folder(root, roles.get("assets") or ASSET_NAMES),
         "cache": cache,
         "render": render,
         "fps": float(cfg.get("fps") or hou.fps()),
@@ -120,15 +127,17 @@ def variable(name: str):
 
 
 def set_variables(ctx: dict) -> dict:
-    """$JOB / $PROJECT = the project, $ENTITY and $SHOT or $ASSET, $CACHE and
-    $RENDER (the entity's cache and render folders). Scene variables
-    (set -g) are saved with the hip file."""
+    """$JOB / $PROJECT = the project, $ENTITY and $SHOT or $ASSET, $ASSETS
+    (the project's asset folder), $CACHE and $RENDER (the entity's cache
+    and render folders). Scene variables (set -g) are saved with the hip
+    file."""
     values = {
         "JOB": ctx["root"] or os.path.dirname(_slash(hou.hipFile.path())),
         "PROJECT": ctx["root"],
         "ENTITY": ctx["entity"],
         "SHOT": ctx["entity"] if ctx["kind"] == "shot" else "",
         "ASSET": ctx["entity"] if ctx["kind"] == "asset" else "",
+        "ASSETS": ctx.get("assets", ""),
         "CACHE": ctx["cache"],
         "RENDER": ctx["render"],
     }
@@ -156,6 +165,121 @@ def apply_timeline(fps: float, start: int, end: int) -> None:
         hou.setFps(fps)
     hou.playbar.setFrameRange(start, end)
     hou.playbar.setPlaybackRange(start, end)
+
+
+def settings() -> dict:
+    """The open scene's FPS, frame range, resolution, renderer and shutter
+    (in frames): its Hassan Project node's (the first one) when it has
+    one, else the project's (cache/pipeline.json; no renderer / shutter)."""
+    ctx = context()
+    out = {"fps": ctx["fps"], "range": ctx["range"], "resolution": ctx["resolution"], "renderer": "",
+           "shutter": None}
+    kind = hou.nodeType(hou.objNodeTypeCategory(), "hassan::project")
+    for node in kind.instances() if kind is not None else ():
+        out.update(fps=node.evalParm("fps"), range=tuple(node.evalParmTuple("frange")),
+                   resolution=tuple(node.evalParmTuple("res")), renderer=node.evalParm("renderer"),
+                   shutter=node.evalParm("shutter_angle") / 360.0)
+        break
+    return out
+
+
+def hip_ext() -> str:
+    """The extension this Houdini's license saves: hip, hiplc (Indie) or hipnc."""
+    lic = hou.licenseCategory()
+    if lic == hou.licenseCategoryType.Indie:
+        return "hiplc"
+    if lic in (getattr(hou.licenseCategoryType, n, None) for n in ("Apprentice", "ApprenticeHD", "Education")):
+        return "hipnc"
+    return "hip"
+
+
+def entity_folder(root: str, kind: str, entity: str = "", cfg: dict = None) -> str:
+    """Where the project's shots (`kind` "shot") or assets are: the first
+    scenes / assets role folder; with `entity`, that one's folder."""
+    cfg = load_config(root) if cfg is None else cfg
+    roles = cfg.get("roles", {})
+    entries = (roles.get("scenes") or SCENE_NAMES) if kind == "shot" else (roles.get("assets") or ASSET_NAMES)
+    base = _role_folder(root, entries)
+    return base + "/" + entity if entity else base
+
+
+def entities(root: str, kind: str) -> list:
+    """The project's shots or assets: those in its settings, then the
+    other folders in the scenes / assets folder."""
+    cfg = load_config(root)
+    names = list((cfg.get("shots" if kind == "shot" else "assets") or {}).keys())
+    base = entity_folder(root, kind, cfg=cfg)
+    try:
+        found = sorted(n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n)) and n[:1] != ".")
+    except OSError:
+        found = []
+    return names + [n for n in found if n not in names]
+
+
+def scene_file(root: str, kind: str, entity: str, work: str = "0001", version: int = 1, ext: str = "") -> str:
+    """`entity`'s scene `version` by the project's scene pattern
+    (config.rs scene_path): <shot folder>/0001/hip/<project>_<shot>_v001.hip.
+    `work` takes the place of the pattern's first folder when that is a
+    number (0001)."""
+    cfg = load_config(root)
+    pattern = cfg.get("scene_pattern") or SCENE_PATTERN
+    first, sep, rest = pattern.partition("/")
+    if sep and first.isdigit() and work:
+        pattern = work + "/" + rest
+    rel = (pattern.replace("{project}", os.path.basename(root)).replace("{entity}", entity)
+           .replace("{department}", "main").replace("{dcc}", "hip").replace("{ext}", ext or hip_ext())
+           .replace("{version}", "v%03d" % version))
+    return entity_folder(root, kind, entity, cfg) + "/" + rel
+
+
+def _new_config(root: str, fps, resolution, frange) -> dict:
+    """The settings Moseng's Backpack guesses for `root` (config.rs
+    PipelineConfig::detect, field order kept): the scenes / assets roles
+    start with the folders the project has."""
+    top = {n.lower() for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))} \
+        if os.path.isdir(root) else set()
+
+    def narrow(names):
+        found = [n for n in names if n.lower() in top]
+        return found + [n for n in names if n not in found]
+
+    return {
+        "version": 1,
+        "roles": {"scenes": narrow(SCENE_NAMES), "assets": narrow(ASSET_NAMES), "caches": list(CACHE_NAMES),
+                  "renders": list(RENDER_NAMES), "references": list(REFERENCE_NAMES)},
+        "departments": list(DEPARTMENTS),
+        "scene_pattern": SCENE_PATTERN,
+        "fps": float(fps or 24.0),
+        "resolution": [int(v) for v in (resolution or (1920, 1080))],
+        "frame_range": [int(v) for v in (frange or (1001, 1100))],
+        "shots": {},
+        "assets": {},
+    }
+
+
+def register(root: str, kind: str, entity: str, frange=None, fps=None, resolution=None) -> str:
+    """Make `root` a Moseng's Backpack project (cache/pipeline.json) if it is
+    not one, with `fps`, `resolution` and `frange` as its defaults, and list
+    `entity` in its shots (with `frange`) or assets, as the Project Browser
+    does (mod.rs create_entity). Returns "project", "entity" or "" (nothing
+    to do; a pipeline.json that does not parse is left alone)."""
+    path = os.path.join(root, "cache", "pipeline.json")
+    created = not os.path.isfile(path)
+    cfg = _new_config(root, fps, resolution, frange) if created else load_config(root)
+    if not cfg:
+        return ""
+    table = cfg.get("shots" if kind == "shot" else "assets")
+    if not isinstance(table, dict):
+        table = cfg["shots" if kind == "shot" else "assets"] = {}
+    added = entity not in table
+    if added:
+        table[entity] = {"range": [int(frange[0]), int(frange[1])]} if kind == "shot" and frange else {}
+    if not (created or added):
+        return ""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:   # as serde_json's to_string_pretty
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    return "project" if created else "entity"
 
 
 def versions(folder: str) -> list:
