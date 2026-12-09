@@ -195,6 +195,23 @@ Deadline's own Houdini jobs (the Deadline ROP) and the TOP Deadline Scheduler wi
    `HOUDINI_PATH` (Arnold's `htoa.json` does): packages apply in filename order, and one named before it ends
    up behind Houdini's own menus, so Deadline's Render menu item has no parent and Houdini crashes at startup
 
+#### Deadline on Telegram
+
+`tools/deadline_telegram.py` (Python 3, standard library only, on any machine with the Deadline Client) is a
+Telegram bot for the Deadline jobs: frames left and the estimated time of each active job (by batch), a
+message as soon as a job completes or fails, and a summary every 30 minutes while something renders.
+
+1. Make a bot with @BotFather in Telegram and copy its token.
+2. `python tools/deadline_telegram.py --setup` and paste the token (stored in
+   `~/.moseng_hassan/telegram.json`, never in the repository; `HASSAN_TELEGRAM_TOKEN` overrides it).
+3. `python tools/deadline_telegram.py` keeps the bot running; send it `/start` from your chat (the first
+   chat that does gets the messages; add others to `chats` in the JSON).
+
+Commands: `/status` (the summary now), `/every <minutes>` (the summary interval while rendering, 0: off).
+`python tools/deadline_telegram.py --print` prints the summary without Telegram. The estimate is the average
+time of the job's finished tasks (before the first one finishes, the rendering ones' progress) times the
+tasks left, shared by the Workers rendering it now.
+
 ---
 
 ### Shelf Tools
@@ -454,6 +471,22 @@ PC에:
    `python3.11libs`). 다른 패키지가 `HOUDINI_PATH`에 `&`를 넣으면(Arnold의 `htoa.json`) 패키지 파일 이름을
    `z_Deadline.json`으로: 패키지는 파일 이름 순으로 적용되어 그보다 앞 이름은 Houdini 기본 메뉴 뒤로 밀리고, Deadline의
    Render 메뉴 항목이 부모를 못 찾아 Houdini가 시작하다 죽습니다
+
+#### Deadline 텔레그램 알림
+
+`tools/deadline_telegram.py`(Python 3 표준 라이브러리만, Deadline Client가 있는 아무 컴퓨터)는 Deadline 잡을 알려 주는
+텔레그램 봇입니다: 진행 중인 잡마다(배치별로) 남은 프레임과 예상 시간, 잡이 끝나거나 실패하면 바로 메시지, 렌더 중에는
+30분마다 요약.
+
+1. 텔레그램에서 @BotFather로 봇을 만들고 토큰을 복사합니다.
+2. `python tools/deadline_telegram.py --setup`에 토큰을 붙여 넣습니다(`~/.moseng_hassan/telegram.json`에 저장, 저장소에는
+   들어가지 않음; `HASSAN_TELEGRAM_TOKEN`이 있으면 그것을 씀).
+3. `python tools/deadline_telegram.py`로 봇을 켜 두고, 내 채팅에서 봇에게 `/start`를 보냅니다(처음 보낸 채팅이 메시지를
+   받음; 다른 채팅은 JSON의 `chats`에 추가).
+
+명령: `/status`(지금 요약), `/every <분>`(렌더 중 요약 간격, 0이면 끔). `python tools/deadline_telegram.py --print`는
+텔레그램 없이 요약만 출력합니다. 예상 시간 = 잡의 끝난 태스크 평균 시간(첫 태스크가 끝나기 전에는 렌더 중인 태스크의
+진행률로 추정) × 남은 태스크 ÷ 지금 렌더 중인 Worker 수.
 
 ---
 
