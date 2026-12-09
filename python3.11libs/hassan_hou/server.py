@@ -154,6 +154,11 @@ class HassanServer:
                 _send_response(conn, {"status": "received", "message": "Opening %s" % os.path.basename(path)})
                 _defer(_ops_call, "open_scene", path)
 
+            elif action == "hassan_updated":
+                # Moseng's Backpack installed a new Hassan: ask for a restart.
+                from hassan_hou import update
+                _send_response(conn, update.on_updated(msg))
+
             elif action == "import_cache":
                 name = msg.get("name", "cache")
                 context = msg.get("context", "obj")

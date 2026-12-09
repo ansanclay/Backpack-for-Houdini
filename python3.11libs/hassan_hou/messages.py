@@ -6,8 +6,11 @@ Houdini with a UI: on Windows a print opens the console window. Without a
 UI (hython, batch, TOP work items) everything is printed.
 
     status(text)           the status bar
+    info(text, details)    a dialog
     warning(text)          a dialog (the status bar inside `quiet()`)
     error(text, details)   a dialog
+    choose(text, buttons)  a dialog with buttons: the index pressed (main
+                           thread; without a UI the `close` choice)
     press(kwargs, call)    a button's callback: runs the asset's `call` and
                            shows what goes wrong as an error
 """
@@ -29,6 +32,11 @@ def _ui() -> bool:
         return False
 
 
+def has_ui() -> bool:
+    """A Houdini with a UI (not hython / a batch or TOP work item)."""
+    return _ui()
+
+
 def _main(fn, *args) -> None:
     """Run `fn` on Houdini's main thread: now when already there."""
     if threading.current_thread() is threading.main_thread():
@@ -36,6 +44,11 @@ def _main(fn, *args) -> None:
     else:
         import hdefereval
         hdefereval.executeDeferred(fn, *args)
+
+
+def on_main(fn, *args) -> None:
+    """Run `fn` on Houdini's main thread (now when already there)."""
+    _main(fn, *args)
 
 
 def status(text: str, title: str = TITLE, warning: bool = False) -> None:
@@ -49,6 +62,27 @@ def status(text: str, title: str = TITLE, warning: bool = False) -> None:
 def _dialog(text: str, title: str, severity, details: str) -> None:
     hou.ui.displayMessage(text, severity=severity, title=title, details=details or None,
                           details_label="Details" if details else None, details_expanded=False)
+
+
+def info(text: str, title: str = TITLE, details: str = "") -> None:
+    if not _ui():
+        print("%s: %s" % (title, text) + ("\n" + details if details else ""))
+    else:
+        _main(_dialog, text, title, hou.severityType.Message, details)
+
+
+def choose(text: str, buttons, title: str = TITLE, details: str = "", default: int = 0, close: int = -1) -> int:
+    """A dialog with `buttons`; the index of the one pressed (`close` for the
+    window's close button, negative counting from the end). Call it on the
+    main thread. Without a UI the text is printed and `close` is the answer."""
+    close = close % len(buttons)
+    if not _ui():
+        print("%s: %s" % (title, text))
+        return close
+    return hou.ui.displayMessage(text, buttons=tuple(buttons), severity=hou.severityType.Message,
+                                 default_choice=default, close_choice=close, title=title,
+                                 details=details or None, details_label="Details" if details else None,
+                                 details_expanded=False)
 
 
 def warning(text: str, title: str = TITLE, details: str = "") -> None:
