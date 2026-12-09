@@ -126,6 +126,11 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - **Scheduler** on Hassan Cache (TOPs): This Computer (TOP Local Scheduler) or Deadline (TOP Deadline
     Scheduler, with Pool / Group / Priority): Save to Disk with TOPs then cooks the work items as a Deadline
     job while Houdini stays open
+- **Updates** (`hassan_hou/update.py`): once a Houdini session with a UI, Hassan asks GitHub (at most every six
+  hours) for the latest release of this repo; when it is newer than `package.json`'s `version` a dialog says so,
+  with the release notes under Details — *Update with Moseng's Backpack* opens Backpack's Updates dialog, which
+  installs it into the Hassan folder set in its Settings (see [Updating](#updating)). When Backpack has updated
+  Hassan, Houdini asks to be restarted
 - Works with Moseng's Backpack's **Project Browser** (protocol 2): tells Backpack
   which scene is open, saves it as the next version, opens a version, and
   imports caches — into `/obj` (File / Alembic / USD Import SOP) or into
@@ -178,6 +183,23 @@ OpenPBR.outColor ─────────────────────
    Replace the path with where you cloned the repo.
 
 3. Restart Houdini — the **Moseng's Hassan** shelf tab will appear automatically.
+
+**From a release (no git):** unpack `MosengsHassan-<version>.zip` from the
+[Releases](https://github.com/ansanclay/Backpack-for-Houdini/releases) page (it holds a `Moseng_Hassan/`
+folder) somewhere of its own, e.g. `J:/HOU/Moseng_Hassan`, and point the package file there (Houdini 22 is
+Python 3.13 and only adds `python3.13libs` by itself, hence the `PYTHONPATH` entry):
+
+```json
+{
+    "path": "J:/HOU/Moseng_Hassan",
+    "env": [
+        { "PYTHONPATH": { "value": "J:/HOU/Moseng_Hassan/python3.11libs", "method": "prepend" } }
+    ]
+}
+```
+
+Then set the same folder in Moseng's Backpack (*Settings → Updates → Hassan folder*): it keeps it updated.
+Backpack can also do the first install into an empty folder.
 
 #### Deadline for Houdini 21 / 22
 
@@ -239,12 +261,41 @@ lets only one program read a bot's messages.
 
 ### Updating
 
+**A release install** is updated by Moseng's Backpack. Set *Settings → Updates → Hassan folder* to the folder
+the package file's `"path"` points to. When a newer release (`vMAJOR.MINOR.PATCH`) is out, Backpack's title bar
+shows it (and so does Houdini, above); *Update Hassan* downloads `MosengsHassan-<version>.zip`, checks its
+SHA-256 against the release's `SHA256SUMS.txt`, unpacks it beside the folder, checks it is that version of
+Hassan and swaps the folders by renaming — the previous version stays as `.<folder>.old` (e.g.
+`J:/HOU/.Moseng_Hassan.old`) until the next update. This works while Houdini runs: a running Houdini is told
+and asks to be restarted (it still runs the Hassan it started with). Backpack never writes into a git
+checkout or a folder that isn't Hassan.
+
+**A git checkout** (a clone, as in Installation) is only told about releases:
+
 ```bash
 cd /path/to/Moseng_Hassan
 git pull
 ```
 
 Then click **Reload Hassan** on the shelf. No Houdini restart required.
+
+The check in Houdini keeps its last answer, the time and a skipped version in `~/.moseng_hassan/update.json`.
+`HASSAN_NO_UPDATE_CHECK=1` turns it off; batch hythons (TOP work items, Deadline tasks) never check.
+`HASSAN_UPDATE_API=http://127.0.0.1:8765` points it at a stand-in for GitHub (Moseng's Backpack's
+`backpack-rs/tools/fake_github.py`).
+
+#### Making a release
+
+```bash
+# bump "version" in package.json, commit
+git tag -a v0.2.0 -m "Moseng's Hassan 0.2.0"
+git push origin <branch> v0.2.0
+python tools/release.py --publish    # dist/v0.2.0/{MosengsHassan-0.2.0.zip, SHA256SUMS.txt} + gh release create
+```
+
+Without `--publish` it only builds `dist/v<version>/` (the zip is `git archive` of the tag, or of HEAD before
+tagging — uncommitted changes are not in it). The tool never pushes. Tests: `hython tests/test_update.py`
+(with `HASSAN_NO_AUTOSTART=1`; fake GitHub and Backpack servers on loopback ports).
 
 ---
 
@@ -276,6 +327,11 @@ Moseng_Hassan/
       wedge_compare.py                # Hassan Wedge Compare: grid, labels, contact sheet
       media.py                        # MP4s from frame sequences (hffmpeg)
       protocol.py                     # Wire protocol helpers
+      update.py                       # New releases: the check in Houdini, Backpack's "updated"
+  tests/
+    test_update.py                    # hython tests of update.py
+  tools/
+    release.py                        # Build (and publish) a release zip + SHA256SUMS.txt
 ```
 
 ---
@@ -301,6 +357,7 @@ The server ACKs immediately, then defers scene work to Houdini's main thread via
 | `open_scene` | `path` | `status: received` |
 | `import_cache` | `path` (`$F4` for sequences), `name`, `context: obj \| stage` | `status: received` |
 | `import_plant` | `name`, `lod`, `max_lod`, `billboard_lod`, `variations` (`name`, `template` with `{lod}`, `lods`), `maps`, `billboard`, `renderer`, `library` | `status: built` + `node`, or `error` |
+| `hassan_updated` | `hassan_version`, `path` (the folder Backpack updated) | `status: ok`, `ours` (this Houdini loads Hassan from `path`); a dialog asks to restart Houdini |
 
 ---
 
@@ -464,6 +521,23 @@ OpenPBR.outColor ─────────────────────
 
 3. Houdini 재시작 — **Moseng's Hassan** 셸프 탭이 자동으로 나타납니다.
 
+**릴리스로 설치(git 없이):** [Releases](https://github.com/ansanclay/Backpack-for-Houdini/releases)의
+`MosengsHassan-<버전>.zip`(안에 `Moseng_Hassan/` 폴더가 있음)을 전용 폴더(예: `J:/HOU/Moseng_Hassan`)에 풀고
+패키지 파일이 그 폴더를 가리키게 합니다(Houdini 22는 Python 3.13이라 `python3.13libs`만 자동으로 추가하므로
+`PYTHONPATH` 항목이 필요합니다):
+
+```json
+{
+    "path": "J:/HOU/Moseng_Hassan",
+    "env": [
+        { "PYTHONPATH": { "value": "J:/HOU/Moseng_Hassan/python3.11libs", "method": "prepend" } }
+    ]
+}
+```
+
+그리고 Moseng's Backpack의 *Settings → Updates → Hassan folder*에 같은 폴더를 지정하면 Backpack이 업데이트를
+관리합니다. 빈 폴더를 지정하면 첫 설치도 Backpack이 할 수 있습니다.
+
 #### Houdini 21 / 22용 Deadline
 
 Hassan의 Submit to Deadline은 Deadline Client(`deadlinecommand`, `DEADLINE_PATH`)만 있으면 됩니다. 20.5보다 새
@@ -521,12 +595,34 @@ PC에:
 
 ### 업데이트
 
+**새 버전 알림**(`hassan_hou/update.py`): UI가 있는 Houdini 세션마다 한 번(GitHub에는 최대 6시간에 한 번)
+이 저장소의 최신 릴리스를 확인하고, `package.json`의 `version`보다 새로우면 대화상자로 알려 줍니다(Details에
+릴리스 노트). *Update with Moseng's Backpack*을 누르면 Backpack의 Updates 대화상자가 열립니다.
+*Skip This Version*은 그 버전을 다시 알리지 않습니다. 마지막 확인 결과·시각·건너뛴 버전은
+`~/.moseng_hassan/update.json`에 저장되고, `HASSAN_NO_UPDATE_CHECK=1`이면 확인하지 않습니다. 배치
+hython(TOP 워크 아이템, Deadline 작업)은 확인하지 않습니다.
+
+**릴리스로 설치한 Hassan**은 Moseng's Backpack이 업데이트합니다. *Settings → Updates → Hassan folder*에
+패키지 파일의 `"path"`가 가리키는 폴더를 지정하면, 새 릴리스(`vMAJOR.MINOR.PATCH`)가 나왔을 때 Backpack
+타이틀 바에 표시되고, *Update Hassan*을 누르면 `MosengsHassan-<버전>.zip`을 받아 릴리스의
+`SHA256SUMS.txt`로 SHA-256을 검증한 뒤 폴더 옆에 풀고, 그 버전의 Hassan인지 확인하고 이름 바꾸기로 폴더를
+교체합니다. 이전 버전은 다음 업데이트 전까지 `.<폴더>.old`(예: `J:/HOU/.Moseng_Hassan.old`)로 남습니다.
+Houdini가 실행 중이어도 되며, 실행 중인 Houdini에는 알림이 가서 재시작을 요청합니다(실행 중인 세션은 시작할
+때의 Hassan을 계속 씁니다). git 체크아웃이나 Hassan이 아닌 폴더에는 아무것도 쓰지 않습니다.
+
+**git 체크아웃**(설치의 클론 방식)은 알림만 받습니다:
+
 ```bash
 cd /path/to/Moseng_Hassan
 git pull
 ```
 
 이후 셸프에서 **Reload Hassan**을 클릭하세요. Houdini 재시작이 필요 없습니다.
+
+**릴리스 만들기:** `package.json`의 `version`을 올려 커밋 → `git tag -a v0.2.0 -m "…"` →
+`git push origin <브랜치> v0.2.0` → `python tools/release.py --publish`(`dist/v0.2.0/`에 zip과
+`SHA256SUMS.txt`를 만들고 `gh release create`). `--publish` 없이 실행하면 `dist/`만 만듭니다. 도구는 push하지
+않습니다. 테스트: `hython tests/test_update.py`(`HASSAN_NO_AUTOSTART=1`).
 
 ---
 

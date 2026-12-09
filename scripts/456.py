@@ -3,6 +3,9 @@
 Auto-starts the Moseng's Hassan TCP server.
 Set HASSAN_NO_AUTOSTART=1 to disable.
 
+Once a session (with a UI) it also looks for a newer Hassan release
+(hassan_hou/update.py; HASSAN_NO_UPDATE_CHECK=1 to disable).
+
 Path strategy
 -------------
 `"path": "$PACKAGE"` in package.json reliably adds the package root to
@@ -47,3 +50,10 @@ if not os.getenv("HASSAN_NO_AUTOSTART"):
                                   title="Moseng's Hassan")
         else:
             print("[Hassan] Auto-start failed: %s" % exc)
+
+# A newer release (once a session, with a UI; quiet when offline).
+try:
+    from hassan_hou import update as _update
+    _update.check_in_background()
+except Exception:
+    pass
