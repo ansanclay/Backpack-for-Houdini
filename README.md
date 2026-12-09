@@ -212,6 +212,11 @@ Commands: `/status` (the summary now), `/every <minutes>` (the summary interval 
 time of the job's finished tasks (before the first one finishes, the rendering ones' progress) times the
 tasks left, shared by the Workers rendering it now.
 
+Moseng's Backpack can run the same bot in the background instead (Settings → Deadline: switch, token,
+interval, status; it also sends a finished render's last frame as a picture). Both use the same
+`telegram.json`; while Backpack runs it (`"backpack": true`), the script refuses to start, since Telegram
+lets only one program read a bot's messages.
+
 ---
 
 ### Shelf Tools
@@ -487,6 +492,10 @@ PC에:
 명령: `/status`(지금 요약), `/every <분>`(렌더 중 요약 간격, 0이면 끔). `python tools/deadline_telegram.py --print`는
 텔레그램 없이 요약만 출력합니다. 예상 시간 = 잡의 끝난 태스크 평균 시간(첫 태스크가 끝나기 전에는 렌더 중인 태스크의
 진행률로 추정) × 남은 태스크 ÷ 지금 렌더 중인 Worker 수.
+
+같은 봇을 Moseng's Backpack이 백그라운드에서 대신 돌릴 수도 있습니다(설정 → Deadline: 켜기, 토큰, 간격, 상태; 끝난 렌더의
+마지막 프레임을 사진으로도 보냄). 둘 다 같은 `telegram.json`을 쓰며, Backpack이 돌리는 동안(`"backpack": true`)에는
+스크립트가 시작을 거부합니다(텔레그램은 한 봇의 메시지를 한 프로그램만 읽을 수 있음).
 
 ---
 

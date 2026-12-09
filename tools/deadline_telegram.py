@@ -14,7 +14,9 @@ In Telegram:
 
 The token and the chats live in ~/.moseng_hassan/telegram.json, outside the
 repository (HASSAN_TELEGRAM_TOKEN overrides the token). Chats other than the
-first are ignored until added to "chats" there. Standard library only; it
+first are ignored until added to "chats" there. Moseng's Backpack can run
+the same bot in the background (its Settings → Deadline, same file); while
+it does ("backpack": true), this script refuses to start a second one. Standard library only; it
 asks Deadline through deadlinecommand (DEADLINE_PATH), so it runs on any
 machine with the Deadline Client.
 """
@@ -52,7 +54,8 @@ def load_config(path: str = CONFIG) -> dict:
             saved = json.load(f)
     except (OSError, ValueError):
         saved = {}
-    return dict(DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS})
+    # Keys this script doesn't use (Backpack's "backpack") are kept as they are.
+    return {**DEFAULTS, "chats": [], **(saved if isinstance(saved, dict) else {})}
 
 
 def save_config(cfg: dict, path: str = CONFIG) -> None:
@@ -433,6 +436,9 @@ def main(argv=None) -> int:
     if args.setup:
         return setup(args.config, args.api)
     cfg = load_config(args.config)
+    if cfg.get("backpack"):
+        print("Moseng's Backpack runs this bot (its Settings, Deadline page). Turn it off there to run it here.")
+        return 1
     token = os.environ.get("HASSAN_TELEGRAM_TOKEN") or cfg["token"]
     if not token:
         print("No bot token yet: python %s --setup" % sys.argv[0])
