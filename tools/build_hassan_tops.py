@@ -136,6 +136,10 @@ Save Caches: Hassan Cache saves to disk.
 Render: Hassan Render renders (no Scene Check questions in batch).
 Flipbook: Hassan Flipbook draws its frames and movie.
 
+A work item fails when a node does not write every file it should (a
+File Cache that fails to cook does not raise in hython); Moseng's
+Backpack is told which node failed, and the nodes after it are not run.
+
 __Version Up__ first picks the next free version of each output (and,
 with __Save Scene__, saves the scene so it remembers it).
 """

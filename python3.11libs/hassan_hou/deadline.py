@@ -316,28 +316,11 @@ def _set(parm, value) -> None:
     parm.set(value)
 
 
-def _frames(start: float, end: float, inc: float) -> list:
-    out, f = [], start
-    while f <= end + 1e-6:
-        out.append(f)
-        f += inc
-    return out
-
-
-def _check(paths: list) -> None:
-    """A File Cache that fails to cook does not raise in hython: the task
-    fails when a file it should have written is not there."""
-    missing = [p for p in paths if not os.path.exists(p)]
-    if missing:
-        raise RuntimeError("%d of %d files were not written (the node's errors are above):\n  %s"
-                           % (len(missing), len(paths), "\n  ".join(missing[:10])))
-
-
 def task(hip: str, path: str, start: float, end: float, inc: float = 1.0, after: tuple = (),
          plan: str = "", item: int = -1) -> str:
     """Open `hip`, read the caches `after` from disk, write `path`'s frames
     start..end (Hassan Cache (TOPs): work item `item` of `plan`); fails
-    when a file is missing afterwards."""
+    when a file was not written."""
     hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
     project.ensure_variables()
     node = hou.node(path)
@@ -354,16 +337,19 @@ def task(hip: str, path: str, start: float, end: float, inc: float = 1.0, after:
         if it["wedge"] >= 0:
             cache_tops.apply_wedge(node, it["wedge"])
             cache_tops.write_wedge_file(node, it["wedge"])
+        written = [cache_tops.output_path(node, it["wedge"], f)
+                   for f in batch.frames(it["start"], it["end"], it["inc"])]
+        before = batch.stamps(written)
         cache_tops.write(node, it["start"], it["end"], it["inc"])
-        written = [cache_tops.output_path(node, it["wedge"], f) for f in _frames(it["start"], it["end"], it["inc"])]
     else:
         hou.setFrame(start)
         if not _single(node):
             for name, value in (("f1", start), ("f2", end), ("f3", inc)):
                 _set(node.parm(name), value)
+        written = [node.parm("output").evalAtFrame(f) for f in batch.frames(start, end, inc)]
+        before = batch.stamps(written)
         node.hdaModule().run(node)
-        written = [node.parm("output").evalAtFrame(f) for f in _frames(start, end, inc)]
-    _check(sorted(set(written)))
+    batch.check_written(before)
     return written[0] if len(written) == 1 else "%s to %s" % (written[0], written[-1])
 
 

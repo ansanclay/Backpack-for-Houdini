@@ -83,7 +83,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
     Hassan Caches / renders its Hassan Renders / Hassan Flipbooks (Version Up first, optionally saves).
     Caches are saved in dependency order, not scene order — a cache after the caches above it (through
     inputs, Object Merges and Hassan Cache Loads), sim → mesh → VDB — and each is read from disk by what
-    comes after it once saved
+    comes after it once saved. A File Cache or ROP that fails to cook does not raise in hython, so the work
+    item fails when a node did not write every file it should (missing, or still the old file), and
+    Moseng's Backpack is told which node failed
   - **Hassan Library Thumbnails**: renders `<folder>/<folder>_preview.jpg` with Karma for every 3D asset
     folder of the Backpack library without a preview image (Moseng's Backpack shows it after Refresh)
 - **Hassan Cache (TOPs)** SOP (`otls/hassan_cache_tops.hda`, `hython tools/build_hassan_tops.py cache_tops`;
@@ -376,7 +378,9 @@ MIT
   - **Hassan Shot Task**: `@hip`마다 별도 hython으로 열어(`hassan_hou/batch.py`) Hassan Cache 저장 / Hassan
     Render 렌더 / Hassan Flipbook 실행(먼저 Version Up, 선택하면 씬 저장). 캐시는 씬에 놓인 순서가 아니라
     의존 순서로 저장(입력·Object Merge·Hassan Cache Load로 이어진 위쪽 캐시가 먼저, sim → mesh → VDB)하고,
-    저장된 캐시는 뒤 단계가 디스크에서 읽음
+    저장된 캐시는 뒤 단계가 디스크에서 읽음. File Cache나 ROP는 hython에서 쿡에 실패해도 오류를 내지 않으므로,
+    노드가 써야 할 파일을 다 쓰지 못하면(없거나 예전 파일 그대로) 워크 아이템을 실패 처리하고 어느 노드가
+    실패했는지 Moseng's Backpack에 알림
   - **Hassan Library Thumbnails**: Backpack 라이브러리에서 미리보기 이미지가 없는 3D 에셋 폴더마다 Karma로
     `<폴더>/<폴더>_preview.jpg` 렌더(앱에서 Refresh하면 썸네일로 표시)
 - **Hassan Cache (TOPs)** SOP(`otls/hassan_cache_tops.hda`, `hython tools/build_hassan_tops.py cache_tops`;

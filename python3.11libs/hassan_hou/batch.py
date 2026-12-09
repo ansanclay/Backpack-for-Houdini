@@ -188,11 +188,57 @@ def reload_loaders(node) -> None:
             loader.hdaModule().resolve(loader)
 
 
+def frames(start: float, end: float, inc: float) -> list:
+    out, f = [], start
+    while f <= end + 1e-6:
+        out.append(f)
+        f += inc
+    return out
+
+
+def expected(node) -> list:
+    """The files a Hassan Cache / Cache (TOPs) / Render / Flipbook writes
+    when run (a Hassan Cache (TOPs): those of its work items, so Skip
+    Existing leaves out what is on disk)."""
+    if node.type().name().startswith("hassan::cache_tops"):
+        return sorted({cache_tops.output_path(node, it["wedge"], f)
+                       for it in cache_tops.items(node) for f in frames(it["start"], it["end"], it["inc"])})
+    timedependent = node.parm("timedependent")
+    if node.evalParm("trange") == 0 or (timedependent is not None and not timedependent.eval()):
+        return [node.evalParm("output")]
+    start, end, inc = node.evalParmTuple("f")
+    return sorted({node.parm("output").evalAtFrame(f) for f in frames(start, end, inc if inc > 0 else 1.0)})
+
+
+def _mtime(path: str):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
+def stamps(paths: list) -> dict:
+    """{path: modification time, None when missing}, taken before writing."""
+    return {p: _mtime(p) for p in paths}
+
+
+def check_written(before: dict) -> None:
+    """A File Cache or ROP that fails to cook does not raise in hython:
+    fail when a file that should have been written is missing, or still
+    the one that was there before (`before`, from stamps())."""
+    missing = [p for p, t in sorted(before.items()) if _mtime(p) in (None, t)]
+    if missing:
+        raise RuntimeError("%d of %d files were not written (the node's errors are above):\n  %s"
+                           % (len(missing), len(before), "\n  ".join(missing[:10])))
+
+
 def run_task(hip: str, task: str, pattern: str = "*", version_up: bool = False, save: bool = False) -> list:
     """Open `hip` and run `task` on its matching nodes; returns their paths.
     Caches go upstream first, and once saved each is read from disk by what
     comes after it; at the end each keeps the Load from Disk its own save
-    left (a Hassan Cache turns it on, as Save to Disk does)."""
+    left (a Hassan Cache turns it on, as Save to Disk does). Fails, and
+    tells Moseng's Backpack, when a node fails or does not write every
+    file it should; the nodes after it are not run."""
     hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
     project.ensure_variables()
     types = TASKS[task]
@@ -211,7 +257,14 @@ def run_task(hip: str, task: str, pattern: str = "*", version_up: bool = False, 
         module = node.hdaModule()
         if version_up:
             module.version_up(node)
-        module.run(node)
+        before = stamps(expected(node))
+        try:
+            module.run(node)
+            check_written(before)
+        except Exception as e:
+            reason = (str(e).splitlines() or [type(e).__name__])[0].split(" (")[0]
+            backpack.notify("Hassan Shot Task failed: %s, %s: %s" % (os.path.basename(hip), node.path(), reason))
+            raise
         print("%s: %s -> %s" % (task, node.path(), node.evalParm("output")))
         done.append(node.path())
         if task == "caches":
