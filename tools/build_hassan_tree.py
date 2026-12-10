@@ -3,6 +3,7 @@
     otls/hassan_tree_skeleton.hda  "Hassan Tree Skeleton" (hassan::tree_skeleton)
     otls/hassan_tree_deform.hda    "Hassan Tree Deform"   (hassan::tree_deform)
     otls/hassan_tree_growth.hda    "Hassan Tree Growth"   (hassan::tree_growth)
+    otls/hassan_tree_wind.hda      "Hassan Tree Wind"     (hassan::tree_wind)
 
     hython tools/build_hassan_tree.py
 
@@ -11,7 +12,9 @@ of joints along each branch, each branch's first joint parented to the joint it 
 Deform moves a Labs tree's mesh with that skeleton once its joints are moved (Rig Pose, a Rig
 Wrangle, Vellum, ...): every point follows the joints of its own branch, leaves and packed pieces
 stay rigid. Tree Growth grows the tree: branches lengthen from their tips and sprout when their
-parent has grown past them, wood thickens by the pipe model, leaves unfold last.
+parent has grown past them, wood thickens by the pipe model, leaves unfold last. Tree Wind blows
+wind through the tree by the beam and drag laws: every branch bends by the load above it over the
+stiffness of its wood and sways at its own frequency, leaves flutter.
 """
 
 import os
@@ -446,12 +449,54 @@ for (int j = 0; j < n; j++) {
 '''
 
 RIGID_VEX = r'''
-// Leaves and packed pieces move as a whole, held where they attach.
+// Leaves and packed pieces move as a whole, held where they attach. A piece is the rigid
+// primitives joined by shared points; a point the wood shares (a leaf fused onto its twig)
+// stays with the wood.
+int uf_root(int par[]; int i) {
+    int r = i;
+    while (par[r] != r)
+        r = par[r];
+    while (par[i] != r) {
+        int nx = par[i];
+        par[i] = r;
+        i = nx;
+    }
+    return r;
+}
+
 string g = chs("../leaf_group");
-string tn = primintrinsic(0, "typename", @primnum);
-if ((g != "" && inprimgroup(0, g, @primnum)) || startswith(tn, "Packed"))
-    foreach (int pt; primpoints(0, @primnum))
+int np = npoints(0), npr = nprimitives(0);
+int isr[];
+resize(isr, npr);
+for (int pr = 0; pr < npr; pr++) {
+    string tn = primintrinsic(0, "typename", pr);
+    isr[pr] = (g != "" && inprimgroup(0, g, pr)) || startswith(tn, "Packed");
+}
+int par[];
+resize(par, np);
+for (int i = 0; i < np; i++)
+    par[i] = i;
+for (int pr = 0; pr < npr; pr++) {
+    if (!isr[pr])
+        continue;
+    int pts[] = primpoints(0, pr);
+    int r0 = uf_root(par, pts[0]);
+    foreach (int pt; pts) {
+        int r = uf_root(par, pt);
+        if (r != r0)
+            par[r] = r0;
+    }
+}
+for (int pt = 0; pt < np; pt++) {
+    int prs[] = pointprims(0, pt);
+    int rigid = len(prs) > 0;
+    foreach (int pr; prs)
+        if (!isr[pr])
+            rigid = 0;
+    setpointattrib(0, "__piece", pt, rigid ? uf_root(par, pt) : -1);
+    if (rigid)
         setpointgroup(0, "__rigid", pt, 1);
+}
 '''
 
 CHAIN_VEX = FUNCS + r'''
@@ -481,20 +526,41 @@ if (rigid && own && first >= 0) {
 }
 '''
 
-# A leaf is held at its point nearest its branch.
+# A leaf is held at its point nearest its branch, and every point of the piece is bound like
+# that point, so the piece can only turn and scale as a whole.
 ANCHOR_VEX = r'''
-if (i@__rigid && i@__own) {
-    int pc = i@__piece;
-    int c = findattribvalcount(0, "point", "__piece", pc);
-    float best = 1e30;
-    for (int i = 0; i < c; i++) {
-        int q = findattribval(0, "point", "__piece", pc, i);
-        float d = point(0, "__ld", q);
-        if (d < best) {
-            best = d;
-            v@__A = point(0, "P", q);
-        }
+int np = npoints(0);
+int best[];
+float bd[];
+resize(best, np);
+resize(bd, np);
+for (int i = 0; i < np; i++) {
+    best[i] = -1;
+    bd[i] = 1e30;
+}
+for (int pt = 0; pt < np; pt++) {
+    int pc = point(0, "__piece", pt);
+    if (pc < 0)
+        continue;
+    int own = point(0, "__own", pt);
+    float d = own ? point(0, "__ld", pt) : 1e20;
+    if (best[pc] < 0 || d < bd[pc]) {
+        best[pc] = pt;
+        bd[pc] = d;
     }
+}
+for (int pt = 0; pt < np; pt++) {
+    int pc = point(0, "__piece", pt);
+    if (pc < 0)
+        continue;
+    int q = best[pc];
+    int own = point(0, "__own", q), first = point(0, "__first", q);
+    vector A = point(0, "__A", q);
+    if (own)
+        A = point(0, "P", q);
+    setpointattrib(0, "__A", pt, A);
+    setpointattrib(0, "__first", pt, first);
+    setpointattrib(0, "__own", pt, own);
 }
 '''
 
@@ -616,9 +682,27 @@ if (j0 >= 0) {
         float ls = lerp(s0, s1, t);
         matrix3 Q = qconvert(slerp(quaternion(ortho(X0)), quaternion(ortho(X1)), t));
         matrix3 R = transpose(qconvert(p@__qr)) * Q;
-        @P = A + v@__d * Q * ls;
-        Mn = R;
-        3@__R = R * ls;
+        // Leaf flutter (Tree Wind): each piece twists on its own, faster in stronger wind.
+        matrix3 F = ident();
+        float fl = 0;
+        if (hasdetailattrib(1, "wind_flutter"))
+            fl = detail(1, "wind_flutter");
+        if (fl > 0 && i@__piece >= 0) {
+            int pc = i@__piece;
+            float tw = detail(1, "wind_time"), uw = detail(1, "wind_speed");
+            vector wd = detail(1, "wind_dir");
+            float h = random(pc * 0.6180339 + 0.31);
+            // vortex shedding off a card some 10 cm across (Strouhal 0.2), kept below 6 Hz
+            float freq = clamp(0.2 * uw / 0.1, 0.5, 6.0) * (0.7 + 0.6 * h);
+            float amp = fl * 0.3 * min(uw * uw / 64.0, 2.0);
+            vector ax = normalize(cross(wd, {0, 1, 0}) + 0.8 * (vector(random(set(pc, 7.1, 1.3))) - 0.5));
+            float ang = amp * (onoise(set(h * 91.7, tw * freq, pc * 0.013, 0.0)) +
+                               0.5 * onoise(set(h * 53.3, tw * freq * 2.3, pc * 0.029, 3.0)));
+            rotate(F, ang, ax);
+        }
+        @P = A + v@__d * Q * F * ls;
+        Mn = R * F;
+        3@__R = R * F * ls;
     } else {
         matrix3 Xr0 = point(2, "transform", j0), Xr1 = point(2, "transform", j1);
         matrix3 M = safe_invert(Xr0) * X0 * (1 - t) + safe_invert(Xr1) * X1 * t;
@@ -827,6 +911,241 @@ GROWTH_CHECK_VEX = r'''
 i@__err = npoints(1) == 0 ? 1 : 0;
 '''
 
+# ---------------------------------------------------------------------------------------------
+# Tree Wind
+
+# Input 0 (and 1): the rest skeleton with its links, input 2: the mesh. The leaf area each joint
+# carries: every leaf card's area goes to the two joints of its branch around it.
+LEAF_AREA_VEX = FUNCS + r'''
+addpointattrib(0, "__leafA", 0.0);
+string g = chs("../leaf_group");
+if (g != "" && npoints(2) > 0 && haspointattrib(2, "branchID")) {
+    int haspath = haspointattrib(2, "level_path"), haspiv = haspointattrib(2, "pivot_pos");
+    int prs[] = expandprimgroup(2, g);
+    foreach (int pr; prs) {
+        int pts[] = primpoints(2, pr);
+        if (len(pts) < 3)
+            continue;
+        float a = primintrinsic(2, "measuredarea", pr);
+        if (a <= 0)
+            continue;
+        int id = point(2, "branchID", pts[0]);
+        string path = "";
+        if (haspath)
+            path = point(2, "level_path", pts[0]);
+        vector c = primuv(2, "P", pr, {0.5, 0.5, 0});
+        vector piv = c;
+        if (haspiv)
+            piv = point(2, "pivot_pos", pts[0]);
+        int first = chain_first(id, path, piv);
+        if (first < 0)
+            continue;
+        int j0, j1;
+        float t;
+        chain_nearest(first, c, j0, j1, t);
+        setpointattrib(0, "__leafA", j0, a * (1 - t), "add");
+        setpointattrib(0, "__leafA", j1, a * t, "add");
+    }
+}
+'''
+
+# Input 0: the rest skeleton with its links and leaf areas, input 1: the skeleton to blow on
+# (Tree Growth's, or nothing for the rest pose). Wind on a tree, by the beam and drag laws:
+#  - the wind is a mean flow growing with height (log profile, Speed at 10 m) carrying gusts with
+#    it: turbulence of the Gust Size length scale, swept downwind at the wind speed (frozen
+#    turbulence), so a gust runs through the crown;
+#  - every segment feels drag on the flow across it (2 r L, Cd 1), every leaf card its area,
+#    streamlining as the wind rises (Vogel exponent -0.7: leaves fold and roll up);
+#  - each joint bends by the moment of everything above it over the stiffness of its wood,
+#    E I with I = pi r^4 / 4: thin twigs bend far, the trunk a little; wood carrying leaves is at
+#    least as thick as the pipe model asks; a branch bends at most until it lies along the wind;
+#  - the bend does not follow the wind at once: each branch is a damped oscillator at the
+#    cantilever's first frequency (0.56 sqrt(E I / m) / L^2, heavier with its crown), so the trunk
+#    sways slowly and twigs quiver. The response is the convolution of the bend the wind asks for
+#    with that oscillator, over the last seconds: nothing is simulated, any frame can be
+#    evaluated on its own (scrub, render farm).
+WIND_VEX = r'''
+int n = npoints(0);
+int order[] = detail(0, "__order");
+int posed = npoints(1) == n;
+int hasr = posed && haspointattrib(1, "radius");
+int hass = posed && haspointattrib(1, "attach_scale");
+float U = chf("../speed");
+float az = radians(chf("../direction"));
+vector dir = set(cos(az), 0, -sin(az));
+float gust = chf("../gustiness");
+float Lg = max(chf("../gust_size"), 1e-3);
+float E = 1e9 * max(chf("../stiffness"), 1e-6);
+float zeta = clamp(chf("../damping"), 0.01, 0.95);
+int seed = chi("../seed");
+vector off = set(seed * 17.31, seed * 5.71, seed * 11.13);
+float now = @Time;
+float rho = 1.225, rhow = 750.0;
+
+vector G[];
+matrix3 X[];
+float R[], S[], La[], L[], f[];
+vector B[];
+resize(G, n); resize(X, n); resize(R, n); resize(S, n); resize(La, n); resize(L, n);
+resize(f, n); resize(B, n);
+float ground = 1e30, rmax = 0;
+for (int j = 0; j < n; j++) {
+    G[j] = point(posed, "P", j);
+    X[j] = point(posed, "transform", j);
+    R[j] = point(0, "radius", j);
+    if (hasr)
+        R[j] = point(1, "radius", j);
+    S[j] = 1;
+    if (hass)
+        S[j] = point(1, "attach_scale", j);
+    La[j] = point(0, "__leafA", j) * S[j] * S[j];
+    ground = min(ground, G[j].y);
+    rmax = max(rmax, R[j]);
+}
+float rmin = 0.002 * max(rmax, 1e-6);
+// Wood that carries leaves is at least as thick as the pipe model asks (wood cross-section in
+// proportion to the leaf area it feeds, 3e-4 m2 per m2 of leaf): real shoots are, a mesh may
+// draw them thinner.
+float Labove[];
+resize(Labove, n);
+for (int i = n - 1; i >= 0; i--) {
+    int j = order[i];
+    Labove[j] += La[j];
+    int pj = point(0, "__parent", j);
+    if (pj >= 0)
+        Labove[pj] += Labove[j];
+}
+for (int j = 0; j < n; j++)
+    R[j] = max(R[j], sqrt(3e-4 * Labove[j] / M_PI));
+for (int j = 0; j < n; j++) {
+    int nx = point(0, "__next", j);
+    B[j] = {0, 1, 0};
+    L[j] = 0;
+    if (nx >= 0) {
+        vector d = G[nx] - G[j];
+        L[j] = length(d);
+        if (L[j] > 1e-9)
+            B[j] = d / L[j];
+    }
+}
+// Each branch's first frequency, shared by its joints: a tapered cantilever loaded by its crown.
+float blen[];
+resize(blen, n);
+for (int j = 0; j < n; j++)
+    blen[point(0, "__root", j)] += L[j];
+for (int j = 0; j < n; j++) {
+    int r = point(0, "__root", j);
+    float rb = max(R[r], rmin), lb = max(blen[r], 1e-3);
+    float fb = 0.56 * 0.5 * sqrt(E / rhow) * rb / (lb * lb) * 0.45;
+    f[j] = clamp(fb, 0.12, 4.0);
+}
+
+// The bend each joint is asked for at the times before now, convolved as it goes.
+int K = 64;
+float a = 1.0 / 40.0, b = (6.0 - a * (K - 1)) / ((K - 1) * (K - 1));
+vector th[];
+float wsum[];
+resize(th, n);
+resize(wsum, n);
+float zref = 10.0, z0 = 0.3;
+float lref = log(zref / z0 + 1);
+for (int k = 0; k < K; k++) {
+    float tau = a * k + b * k * k;
+    float dtau = a + b * (2 * k + 1);
+    float tk = now - tau;
+    vector SF[], SM[];
+    resize(SF, n);
+    resize(SM, n);
+    for (int j = 0; j < n; j++) {
+        float z = max(G[j].y - ground, 0.0);
+        float uz = U * log(z / z0 + 1) / lref;
+        vector p = (G[j] - dir * uz * tk) / Lg + off;
+        vector4 q = set(p.x, p.y, p.z, tk * max(uz, 0.5) / Lg * 0.3);
+        vector nz = vector(onoise(q)) + 0.5 * vector(onoise(q * 2.03 + {5.2, 1.3, 7.7, 2.9}));
+        nz.y *= 0.5;
+        vector u = dir * uz + nz * (uz * gust * 1.6);
+        vector up = u - B[j] * dot(u, B[j]);
+        float wa = 2 * max(R[j], rmin) * L[j];
+        vector Fw = 0.5 * rho * 1.0 * wa * length(up) * up;
+        float um = length(u);
+        float vog = um > 2.0 ? pow(um / 2.0, -0.7) : 1.0;
+        vector Fl = 0.5 * rho * 0.4 * La[j] * vog * um * u;
+        vector mid = G[j] + B[j] * (0.5 * L[j]);
+        SF[j] = Fw + Fl;
+        SM[j] = cross(mid, Fw) + cross(G[j], Fl);
+    }
+    for (int i = n - 1; i >= 0; i--) {
+        int j = order[i];
+        int pj = point(0, "__parent", j);
+        if (pj >= 0) {
+            SF[pj] += SF[j];
+            SM[pj] += SM[j];
+        }
+    }
+    for (int j = 0; j < n; j++) {
+        if (L[j] <= 1e-9)
+            continue;
+        vector tq = SM[j] - cross(G[j], SF[j]);
+        tq -= B[j] * dot(tq, B[j]);
+        float r = max(R[j], rmin);
+        float I = M_PI * r * r * r * r / 4;
+        vector want = tq * L[j] / (E * I);
+        float w = 2 * M_PI * f[j];
+        float wd = w * sqrt(1 - zeta * zeta);
+        float h = w * w / wd * exp(-zeta * w * tau) * sin(wd * tau) * dtau;
+        th[j] += want * h;
+        wsum[j] += h;
+    }
+}
+
+// Every joint turns its segment and all above it; the turns add up from the root out. A branch
+// can bend at most until it lies along the wind (where the flow no longer pushes it across), so
+// thin shoots stream downwind in a gale instead of folding over.
+matrix3 C[];
+vector N[];
+resize(C, n);
+resize(N, n);
+foreach (int j; order) {
+    int pj = point(0, "__parent", j);
+    vector t = wsum[j] > 1e-9 ? th[j] / wsum[j] : {0, 0, 0};
+    matrix3 Cp = ident();
+    if (pj >= 0)
+        Cp = C[pj];
+    vector wl = dir * transpose(Cp);
+    float room = acos(clamp(dot(B[j], wl), -1.0, 1.0));
+    float lim = min(0.6, 0.9 * room);
+    float ang = length(t);
+    if (ang > lim)
+        t *= lim / ang;
+    matrix3 W = ident();
+    if (length(t) > 1e-9)
+        rotate(W, length(t), normalize(t));
+    if (pj < 0) {
+        N[j] = G[j];
+        C[j] = W;
+    } else {
+        N[j] = N[pj] + (G[j] - G[pj]) * C[pj];
+        C[j] = W * C[pj];
+    }
+}
+for (int j = 0; j < n; j++) {
+    setpointattrib(0, "P", j, N[j]);
+    setpointattrib(0, "transform", j, X[j] * C[j]);
+    if (hass)
+        setpointattrib(0, "attach_scale", j, S[j]);
+}
+setdetailattrib(0, "wind_flutter", chf("../flutter"));
+setdetailattrib(0, "wind_time", now);
+setdetailattrib(0, "wind_speed", U);
+setdetailattrib(0, "wind_dir", dir);
+'''
+
+# Input 0: the mesh, 1: the rest skeleton, 2: the skeleton to blow on (may be empty).
+WIND_CHECK_VEX = r'''
+int n = npoints(1);
+i@__err = n == 0 ? 1 : (npoints(2) > 0 && npoints(2) != n ? 2 : 0);
+'''
+
 HELP_SKELETON = """= Hassan Tree Skeleton =
 
 #type: node
@@ -965,6 +1284,67 @@ Rigid Group:
     Primitives that move as a whole (the Leaf Generator puts its cards in `leaf`).
 """
 
+HELP_WIND = """= Hassan Tree Wind =
+
+#type: node
+#context: sop
+#internal: hassan::tree_wind
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, kinefx, wind, animation
+
+\"\"\"Blows wind through a SideFX Labs tree: the trunk sways slowly, branches bend and spring back, twigs quiver and leaves flutter.\"\"\"
+
+Connect the Labs tree's *Mesh Output* to the first input and its skeleton ([Hassan Tree Skeleton|Node:sop/hassan--tree_skeleton]) to the second. The third input is optional: the skeleton in another pose to blow on, e.g. the second output of [Hassan Tree Growth|Node:sop/hassan--tree_growth] for a tree that grows in the wind. The first output is the tree in the wind, the second the skeleton in the wind (for [Hassan Tree Deform|Node:sop/hassan--tree_deform] or anything KineFX).
+
+Nothing is simulated: every frame is worked out on its own from the wind of the seconds before it, so the result can be scrubbed and rendered frame by frame.
+
+How the tree moves:
+
+* The wind grows with height above the lowest joint (log profile; *Speed* is the speed at 10 m) and carries gusts with it: turbulence of the *Gust Size* length scale, swept downwind at the wind speed, so a gust runs through the crown.
+* Every segment of wood feels drag on the flow across it, every leaf card its area; leaves streamline as the wind rises, as real leaves fold and roll up.
+* Each joint bends by the moment of everything above it over the stiffness of its wood (r^4): twigs bend far, the trunk a little. A tree without leaves hardly moves.
+* Each branch answers as a damped oscillator at its own first frequency (thick and short is fast, thin and long is slow, a crown makes it slower): the trunk sways slowly, twigs quiver.
+* Leaves (the *Rigid Group* and packed pieces) twist on their own, faster in stronger wind.
+
+@inputs
+
+Labs Mesh Output:
+    The tree's mesh (first output of the last Labs tree node).
+Rest Skeleton:
+    The skeleton made from the tree (Hassan Tree Skeleton).
+Skeleton to Blow On:
+    Optional: the same skeleton in another pose (e.g. Tree Growth's second output).
+
+@outputs
+
+Tree in Wind:
+    The mesh moved by the wind.
+Skeleton in Wind:
+    The skeleton moved by the wind; it also carries the leaf flutter for Tree Deform.
+
+@parameters
+
+Speed:
+    The mean wind speed at 10 m, in m/s (the tree in meters).
+Direction:
+    Where the wind blows to, in degrees around Y: 0 is +X, 90 is -Z.
+Gustiness:
+    How strong the gusts are next to the mean wind (turbulence intensity).
+Gust Size:
+    How big a gust is, in meters.
+Stiffness:
+    The wood's Young's modulus in GPa (green wood 5 to 12). Lower bends further and sways slower.
+Damping:
+    How fast a swing dies down (damping ratio; trees 0.05 to 0.3).
+Leaf Flutter:
+    How much leaves twist on their own.
+Seed:
+    Another wind.
+Rigid Group:
+    Primitives that move as a whole (the Leaf Generator puts its cards in leaf); their area is the
+    leaf area the wind pushes on.
+"""
+
 MODULE = "import hou\n"
 
 
@@ -1010,12 +1390,9 @@ def _links(sub, rest):
 def _deform_net(sub, mesh, rest_links, target):
     """The Tree Deform network: `mesh` moved from `rest_links` (the rest skeleton with its
     links) to `target`. Returns the deformed mesh."""
-    rigid = _wrangle(sub, "rigid", "primitive", RIGID_VEX, mesh)
-    pieces = sub.createNode("connectivity", "pieces")
-    pieces.parm("attribname").set("__piece")
-    pieces.setInput(0, rigid)
-    chain = _wrangle(sub, "bind_chain", "point", CHAIN_VEX, pieces, rest_links)
-    anchor = _wrangle(sub, "bind_anchor", "point", ANCHOR_VEX, chain)
+    rigid = _wrangle(sub, "rigid", "detail", RIGID_VEX, mesh)
+    chain = _wrangle(sub, "bind_chain", "point", CHAIN_VEX, rigid, rest_links)
+    anchor = _wrangle(sub, "bind_anchor", "detail", ANCHOR_VEX, chain)
     bind = _wrangle(sub, "bind", "point", BIND_VEX, anchor, rest_links)
     aim = _wrangle(sub, "target_aim", "detail", AIM_VEX, target, rest_links)
     attach = _wrangle(sub, "target_attach", "detail", ATTACH_VEX, aim, rest_links)
@@ -1147,9 +1524,54 @@ def build_growth(geo) -> str:
     return path
 
 
+def build_wind(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_tree_wind")
+    mesh, rest, posed = sub.indirectInputs()[:3]
+    links = _links(sub, rest)
+    area = _wrangle(sub, "leaf_area", "detail", LEAF_AREA_VEX, links, links, mesh)
+    wind = _wrangle(sub, "wind", "detail", WIND_VEX, area, posed)
+    result = _deform_net(sub, mesh, links, wind)
+    check = _wrangle(sub, "check", "detail", WIND_CHECK_VEX, mesh, rest, posed)
+    err = _error(sub, "needs_skeleton", result, check, [
+        "Connect the tree's skeleton (Hassan Tree Skeleton) to the second input.",
+        "The third input needs the same skeleton (the same joints, e.g. Tree Growth's second "
+        "output)."])
+    sub.createNode("output", "output0").setInput(0, err)
+    blown = sub.createNode("attribdelete", "skeleton_in_wind")
+    for p in ("ptdel", "dtldel"):
+        blown.parm(p).set("__*")
+    blown.setInput(0, wind)
+    out1 = sub.createNode("output", "output1")
+    out1.parm("outputidx").set(1)
+    out1.setInput(0, blown)
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(_float("speed", "Speed", 8, 0, 40, "The mean wind speed at 10 m, in m/s."))
+    parms.append(_float("direction", "Direction", 0, 0, 360,
+                        "Where the wind blows to, in degrees around Y: 0 is +X, 90 is -Z."))
+    parms.append(_float("gustiness", "Gustiness", 0.35, 0, 1,
+                        "How strong the gusts are next to the mean wind (turbulence intensity)."))
+    parms.append(_float("gust_size", "Gust Size", 6, 0.5, 50, "How big a gust is, in meters."))
+    parms.append(_float("stiffness", "Stiffness", 8, 0.5, 20,
+                        "The wood's Young's modulus in GPa (green wood 5 to 12): lower bends further "
+                        "and sways slower."))
+    parms.append(_float("damping", "Damping", 0.12, 0.01, 0.5,
+                        "How fast a swing dies down (damping ratio; trees 0.05 to 0.3).", strict=True))
+    parms.append(_float("flutter", "Leaf Flutter", 1, 0, 2, "How much leaves twist on their own."))
+    parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
+                    help="Another wind."))
+    parms.append(_leaf_group())
+    path = _asset(sub, "hassan::tree_wind", "hassan_tree_wind.hda", "Hassan Tree Wind",
+                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_WIND, inputs=(2, 3))
+    _labels(path, "hassan::tree_wind", ["Labs Mesh Output", "Rest Skeleton", "Skeleton to Blow On"],
+            ["Tree in Wind", "Skeleton in Wind"])
+    return path
+
+
 def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
-    paths = [build_skeleton(geo), build_deform(geo), build_growth(geo)]
+    paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo)]
     geo.destroy()
     return paths
 

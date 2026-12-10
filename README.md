@@ -79,6 +79,15 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
     branch sprouts once its parent's tip has passed its bud (**Bud Delay**), thin shoots grow
     slower (**Apical Dominance**), wood thickens by the pipe model, leaves unfold last; its second
     output is the grown skeleton, for Tree Deform (wind on a growing tree)
+  - **Tree Wind** blows wind through the tree by the beam and drag laws: the wind grows with
+    height and carries gusts through the crown, wood and leaf cards feel drag (leaves streamline
+    in strong wind), every joint bends by the load above it over the stiffness of its wood (r^4,
+    at least as thick as the pipe model asks) and answers as a damped oscillator at its branch's
+    own frequency, so the trunk sways slowly and twigs quiver; leaves flutter. Nothing is
+    simulated (every frame stands on its own); its third input takes Tree Growth's skeleton for a
+    tree growing in the wind, its second output is the skeleton in the wind
+  - Leaves fused onto each other or onto their twigs stay whole: a leaf piece only turns and
+    scales as one, and a point it shares with the wood stays with the wood
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -467,6 +476,14 @@ MIT
     눈을 지나간 뒤 돋으며(**Bud Delay**), 가는 순은 더 느리게 자라고(**Apical Dominance**), 줄기는
     파이프 모델로 굵어지며, 잎은 마지막에 펴집니다. 두 번째 출력은 자란 스켈레톤으로, Tree Deform에
     넣어 자라는 나무에 바람을 줄 수 있습니다
+  - **Tree Wind**는 보와 항력의 법칙으로 나무에 바람을 줍니다: 바람은 높이에 따라 세지고 돌풍을 실어
+    나르며, 줄기와 잎 카드는 항력을 받고(센 바람에 잎은 접혀 유선형이 됨), 각 관절은 그 위의 하중을
+    나무의 강성(r^4, 최소한 파이프 모델 굵기)으로 나눈 만큼 휘고, 가지마다 고유 진동수의 감쇠 진동으로
+    반응해 줄기는 천천히 흔들리고 잔가지는 떨며, 잎은 팔랑입니다. 시뮬레이션이 아니라 프레임마다
+    독립적으로 계산됩니다. 세 번째 입력에 Tree Growth의 스켈레톤을 넣으면 바람 속에서 자라는 나무가
+    되고, 두 번째 출력은 바람에 움직인 스켈레톤입니다
+  - 서로 또는 가지에 용접(fuse)된 잎도 형태를 유지합니다: 잎 조각은 하나로만 돌고 커지며, 줄기와 공유한
+    점은 줄기를 따릅니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
