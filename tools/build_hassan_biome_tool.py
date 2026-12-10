@@ -35,6 +35,13 @@ _ROCK = dict(rock_prop=(1, 0.72, 0.88), rock_propvar=0.2, rock_jitter=18, rock_f
              rock_cavities=0, rock_cavityscale=4, rock_rough=0.004, rock_roughscale=40, rock_detail=0.009,
              rock_color=(0.46, 0.44, 0.41), rock_colorvar=0.12, rock_speckle=0.6, rock_stain=0.4, rock_veins=0)
 
+_CORAL = dict(coral_height=1, coral_width=0.8, coral_thickness=0.04, coral_taper=0.45, coral_attractors=400,
+              coral_step=0.03, coral_reach=7, coral_upward=0.5, coral_wiggle=0.15, coral_iterations=60,
+              coral_corallites=0.7, coral_corallitesize=0.35, coral_links=0, coral_curve=0.15, coral_tubes=7,
+              coral_wall=0.8, coral_dome=0.6, coral_meander=0.08, coral_ridge=0.35, coral_septa=0.6, coral_polyps=0,
+              coral_polypscale=150, coral_detail=0.004,
+              coral_color_base=(0.5, 0.38, 0.28), coral_color_tip=(0.9, 0.85, 0.75))
+
 PRESETS = {
     "boulder": dict(_ROCK),
     "pebble": dict(_ROCK, rock_prop=(1, 0.45, 0.72), rock_propvar=0.25, rock_jitter=25, rock_facets=3, rock_weather=0.92,
@@ -47,18 +54,16 @@ PRESETS = {
     "layered": dict(_ROCK, rock_prop=(1.1, 0.85, 0.95), rock_jitter=8, rock_facets=2, rock_weather=0.3, rock_breaks=2,
                     rock_breakdepth=0.25, rock_undulation=0.02, rock_spall=0, rock_strata=9, rock_stratadepth=0.07,
                     rock_stratatilt=4, rock_cavities=0.3, rock_cavityscale=2.8, rock_color=(0.62, 0.46, 0.33), rock_speckle=0.05, rock_stain=0.5),
-    "branching": dict(coral_height=1, coral_thickness=0.05, coral_taper=0.55, coral_generations=3,
-                      coral_split=3.5, coral_angle=35, coral_wiggle=0.3, coral_upward=0.5, coral_detail=0.008,
-                      coral_polyps=0.4, coral_polypscale=60, coral_color_base=(0.55, 0.42, 0.33),
-                      coral_color_tip=(0.88, 0.78, 0.62)),
-    "brain": dict(coral_dome=0.6, coral_grooves=3.5, coral_groovedepth=0.03, coral_detail=0.012, coral_polyps=0,
-                  coral_color_base=(0.42, 0.37, 0.22), coral_color_tip=(0.78, 0.72, 0.45)),
-    "fan": dict(coral_height=1, coral_thickness=0.012, coral_taper=0.5, coral_generations=5, coral_split=6,
-                coral_angle=40, coral_wiggle=0.15, coral_upward=0.05, coral_detail=0.004, coral_polyps=0.2,
-                coral_polypscale=120, coral_color_base=(0.55, 0.12, 0.22), coral_color_tip=(0.92, 0.38, 0.45)),
-    "tube": dict(coral_tubes=7, coral_height=0.8, coral_thickness=0.07, coral_wall=0.6, coral_wiggle=0.15,
-                 coral_upward=0.6, coral_detail=0.008, coral_polyps=0.15, coral_polypscale=50,
-                 coral_color_base=(0.48, 0.28, 0.45), coral_color_tip=(0.78, 0.52, 0.72)),
+    "branching": dict(_CORAL),
+    "brain": dict(_CORAL, coral_width=1, coral_dome=0.55, coral_meander=0.07, coral_ridge=0.3, coral_septa=0.6,
+                  coral_color_base=(0.4, 0.34, 0.2), coral_color_tip=(0.74, 0.68, 0.44)),
+    "fan": dict(_CORAL, coral_width=0.75, coral_thickness=0.014, coral_taper=0.3, coral_attractors=6000,
+                coral_step=0.01, coral_reach=5, coral_upward=0.1, coral_wiggle=0.1, coral_corallites=0,
+                coral_links=0.9, coral_polyps=0.15, coral_polypscale=250, coral_detail=0.0025, coral_iterations=170,
+                coral_color_base=(0.5, 0.1, 0.3), coral_color_tip=(0.78, 0.32, 0.55)),
+    "tube": dict(_CORAL, coral_height=0.8, coral_thickness=0.08, coral_upward=0.6, coral_wiggle=0.2,
+                 coral_polyps=0.25, coral_polypscale=60, coral_detail=0.006,
+                 coral_color_base=(0.45, 0.25, 0.5), coral_color_tip=(0.72, 0.52, 0.8)),
     "grass": dict(plant_count=40, plant_height=0.5, plant_width=0.015, plant_bend=0.9, plant_spread=0.5,
                   plant_segments=6, plant_color_base=(0.12, 0.25, 0.07), plant_color_tip=(0.45, 0.6, 0.2)),
     "leafy": dict(plant_count=12, plant_height=0.35, plant_width=0.07, plant_leafsize=0.22, plant_bend=0.6,
@@ -202,11 +207,6 @@ p@orient = q;
 if (haspointattrib(0, "variant")) i@variant = abs(i@variant) % V;
 else i@variant = int(rand(k + 1.7) * V) % V;
 @P -= qrotate(q, {0, 1, 0}) * ch("../sink") * ps;
-'''
-
-VARIANTS_VEX = r'''
-// One point per variation, at the origin.
-for (int i = 0; i < max(chi("../variations"), 1); i++) addpoint(0, {0, 0, 0});
 '''
 
 ROCK_SDF = FUNCS + r'''
@@ -494,168 +494,440 @@ for (int pt = 0; pt < n; pt++) {
 }
 '''
 
-CORAL_SKELETON_VEX = r'''
-// Coral skeleton: particles (P, pscale, t, inner) along the branches, per variation.
-void emit(vector p; float r; float t; int v; int inner) {
+# Space colonization (Runions et al.): nodes grow toward the attractors that mark free room; an
+# attractor is used up once a node reaches it. Shared by corals and shrubs. The geometry carries
+# nodes (group "node", i@parent) and attractors (group "att"); the detail attributes sc_* steer it.
+SC_ATTRACT_VEX = r'''
+// Each attractor pulls on its nearest node, or is used up when a node has reached it (it leaves
+// the group rather than being deleted: deleting would renumber the points i@parent refers to).
+int n = nearpoint(0, "node", @P, detail(0, "sc_infl"));
+if (n >= 0 && distance(@P, point(0, "P", n)) < detail(0, "sc_kill")) {
+    setpointgroup(0, "att", @ptnum, 0);
+    i@target = -1;
+    return;
+}
+i@target = n;
+'''
+
+SC_GROW_VEX = r'''
+// A node pulled by attractors grows one step toward their mean direction (plus tropism and its
+// own heading). A leader with nothing pulling keeps growing straight, to reach the room.
+float step = detail(0, "sc_step");
+int cnt = findattribvalcount(0, "point", "target", @ptnum);
+vector d;
+if (cnt > 0) {
+    vector sum = 0;
+    for (int i = 0; i < cnt; i++) {
+        int a = findattribval(0, "point", "target", @ptnum, i);
+        sum += normalize(point(0, "P", a) - @P);
+    }
+    d = normalize(sum);
+} else if (i@lead) {
+    d = v@dir;
+} else {
+    return;
+}
+vector w = vector(noise(@P * 7.3 / step * 0.1 + @ptnum * 0.01)) - 0.5;
+d = normalize(d + vector(detail(0, "sc_tropism")) + v@dir * detail(0, "sc_inertia") + w * detail(0, "sc_wiggle"));
+vector np = @P + d * step;
+if (nearpoint(0, "node", np, step * 0.45) >= 0) return;   // grown there already
+int pt = addpoint(0, np);
+setpointgroup(0, "node", pt, 1);
+setpointattrib(0, "parent", pt, @ptnum);
+setpointattrib(0, "dir", pt, d);
+setpointattrib(0, "variant", pt, i@variant);
+setpointattrib(0, "target", pt, -1);
+setpointattrib(0, "lead", pt, cnt == 0 && i@lead);
+if (i@lead) i@lead = 0;
+'''
+
+CORAL_COMMON = FUNCS + r'''
+float coral_seed(int v) { return ch("../seed") * 101.3 + v * 17.17 + 5; }
+// Variations grow side by side, this far apart along X.
+float coral_pitch() { return 4 * max(ch("../coral_height"), ch("../coral_width")) + 1; }
+'''
+
+CORAL_SEED_VEX = CORAL_COMMON + r'''
+// Space colonization per variation: the attractors mark the room the colony grows into (a dome for
+// a branching colony, a flat half disc for a sea fan), the roots start at its foot.
+int style = chi("../coral_style");
+float H = ch("../coral_height");
+float step = H * ch("../coral_step");
+addpointattrib(0, "target", -1);
+addpointattrib(0, "parent", -1);
+addpointattrib(0, "dir", {0, 1, 0});
+addpointattrib(0, "lead", 0);
+addpointattrib(0, "variant", 0);
+// A sea fan's branches end up closer together (a finer net) than a bushy colony's.
+float infl = step * ch("../coral_reach"), kill = step * (style == 2 ? 1.5 : 2.2), inertia = 0.5, wiggle = ch("../coral_wiggle");
+vector trop = set(0.0, ch("../coral_upward") * 0.4, 0.0);
+setdetailattrib(0, "sc_step", step);
+setdetailattrib(0, "sc_infl", infl);
+setdetailattrib(0, "sc_kill", kill);
+setdetailattrib(0, "sc_tropism", trop);
+setdetailattrib(0, "sc_inertia", inertia);
+setdetailattrib(0, "sc_wiggle", wiggle);
+if (style != 0 && style != 2) return;
+float pitch = coral_pitch();
+int fan = style == 2;
+for (int v = 0; v < max(chi("../variations"), 1); v++) {
+    float seed = coral_seed(v);
+    vector c = set(v * pitch, 0, 0);
+    float vh = H * fit01(rand(seed + 0.5), 0.8, 1.15);
+    float vw = ch("../coral_width") * vh * fit01(rand(seed + 0.6), 0.8, 1.2);
+    int na = int(chi("../coral_attractors") * fit01(rand(seed + 0.7), 0.8, 1.2));
+    for (int i = 0; i < na; i++) {
+        float k = seed + i * 0.618;
+        vector p;
+        if (fan) {
+            // a half disc, wider than tall, on a short stalk
+            float a = fit01(rand(k + 0.1), 0.06, 0.94) * PI;
+            float r = sqrt(fit01(rand(k + 0.2), 0.04, 1.0));
+            p = set(cos(a) * vw * r, vh * (0.12 + 0.88 * sin(a) * r), (rand(k + 0.3) - 0.5) * step * 0.6);
+        } else {
+            // a dome, denser toward its skin, so branches radiate out to it
+            vector d = sample_direction_uniform(set(rand(k + 0.1), rand(k + 0.2)));
+            d.y = abs(d.y);
+            float rr = rand(k + 0.3);
+            p = d * pow(rr, 0.4) * set(vw, vh, vw);
+            p.y = max(p.y, vh * 0.08);
+        }
+        int pt = addpoint(0, c + p);
+        setpointgroup(0, "att", pt, 1);
+        setpointattrib(0, "variant", pt, v);
+    }
+    int roots = fan ? 1 : 2 + int(rand(seed + 0.3) * 4);
+    for (int i = 0; i < roots; i++) {
+        float k = seed + i * 3.3;
+        float az = (i + rand(k)) / roots * 2 * PI;
+        vector out = set(cos(az), 0, sin(az));
+        vector p = fan ? {0, 0, 0} : out * ch("../coral_thickness") * fit01(rand(k + 0.7), 0.5, 2.5);
+        vector d = fan ? {0, 1, 0} : normalize(set(0, 1, 0) + out * fit01(rand(k + 1.3), 0.2, 0.8));
+        int pt = addpoint(0, c + p);
+        setpointgroup(0, "node", pt, 1);
+        setpointattrib(0, "variant", pt, v);
+        setpointattrib(0, "dir", pt, d);
+        setpointattrib(0, "lead", pt, 1);
+    }
+}
+'''
+
+CORAL_SKELETON_VEX = CORAL_COMMON + r'''
+// The grown skeleton as particles (pscale; group "outer", or "inner" for hollows), per variation:
+//   branching: radius grows with the distance to the tips; radial corallites (small leaning cups)
+//              along the branches and an open axial corallite at each tip;
+//   sea fan:   pipe-model radii (r^e = sum of the children's), branches that meet fuse into a net;
+//   tube:      tubes that bud from each other, hollow, with flared thin rims.
+void emit(vector p; float r; float t; float tip; int v; int inner) {
     int pt = addpoint(geoself(), p);
     setpointattrib(geoself(), "pscale", pt, r);
     setpointattrib(geoself(), "t", pt, t);
+    setpointattrib(geoself(), "tip", pt, tip);
     setpointattrib(geoself(), "variant", pt, v);
     setpointgroup(geoself(), inner ? "inner" : "outer", pt, 1);
 }
+void bone(vector a; vector b; float ra; float rb; float ta; float tb; float pa; float pb; int v; float minr) {
+    float L = distance(a, b);
+    int n = clamp(int(ceil(L / max(min(ra, rb) * 0.35, minr * 0.5))), 1, 400);
+    for (int i = 1; i <= n; i++) {
+        float f = float(i) / n;
+        emit(lerp(a, b, f), max(lerp(ra, rb, f), minr), lerp(ta, tb, f), lerp(pa, pb, f), v, 0);
+    }
+}
 
 int style = chi("../coral_style");
-int V = max(chi("../variations"), 1);
 float H = ch("../coral_height");
 float R0 = ch("../coral_thickness");
-float taper = ch("../coral_taper");
-int gens = chi("../coral_generations");
-float split = ch("../coral_split");
-float ang = radians(ch("../coral_angle"));
-float wig = ch("../coral_wiggle");
-float upw = ch("../coral_upward");
 float voxel = max(ch("../coral_detail"), 1e-4);
-float minr = voxel * 1.5;   // thinner than this breaks up when meshed
+float minr = voxel * 1.2;   // thinner than this breaks up when meshed
+float pitch = coral_pitch();
 vector UP = {0, 1, 0};
-int fan = style == 2;
+int n = npoints(0);
+for (int i = 0; i < n; i++) removepoint(geoself(), i);
 
-for (int v = 0; v < V; v++) {
-    float seed = ch("../seed") * 101.3 + v * 17.17 + 5;
-    float vh = H * fit01(rand(seed + 0.5), 0.8, 1.15);
-    if (style == 3) {
-        // Tubes: an outer wall, hollowed by inner particles that run past the rim.
+if (style == 0 || style == 2) {
+    int fan = style == 2;
+    float step = detail(0, "sc_step");
+    int nodes[];
+    int id[];   // point -> node index
+    resize(id, n);
+    for (int i = 0; i < n; i++) {
+        id[i] = -1;
+        if (inpointgroup(0, "node", i)) {
+            id[i] = len(nodes);
+            append(nodes, i);
+        }
+    }
+    int N = len(nodes);
+    vector P[];
+    int par[], kids[], var[];
+    resize(P, N); resize(par, N); resize(kids, N); resize(var, N);
+    for (int k = 0; k < N; k++) {
+        P[k] = point(0, "P", nodes[k]);
+        int pp = point(0, "parent", nodes[k]);
+        par[k] = pp >= 0 ? id[pp] : -1;
+        var[k] = point(0, "variant", nodes[k]);
+    }
+    for (int k = 0; k < N; k++) if (par[k] >= 0) kids[par[k]]++;
+    // Smooth the zigzag of the growth steps (tips and forks stay put).
+    for (int pass = 0; pass < 3; pass++) {
+        vector acc[];
+        int cnt[];
+        resize(acc, N); resize(cnt, N);
+        for (int k = 0; k < N; k++) if (par[k] >= 0) {
+            acc[par[k]] += P[k]; cnt[par[k]]++;
+            acc[k] += P[par[k]]; cnt[k]++;
+        }
+        for (int k = 0; k < N; k++)
+            if (kids[k] == 1 && par[k] >= 0) P[k] = lerp(P[k], acc[k] / cnt[k], 0.5);
+    }
+    // Distance to the farthest tip, and the tips in each subtree (children come after parents).
+    float reach[];
+    int tips[];
+    resize(reach, N); resize(tips, N);
+    for (int k = N - 1; k >= 0; k--) {
+        if (kids[k] == 0) tips[k] = 1;
+        if (par[k] >= 0) {
+            reach[par[k]] = max(reach[par[k]], reach[k] + distance(P[k], P[par[k]]));
+            tips[par[k]] += tips[k];
+        }
+    }
+    float rtip = R0 * ch("../coral_taper");
+    float rad[];
+    resize(rad, N);
+    for (int k = 0; k < N; k++) {
+        if (fan) rad[k] = min(rtip * pow(tips[k], 1 / 2.6), R0);
+        else rad[k] = lerp(rtip, R0, smooth(0, H * 0.45, reach[k]));
+        rad[k] = max(rad[k], minr);
+    }
+    float tipness[];
+    resize(tipness, N);
+    for (int k = 0; k < N; k++) tipness[k] = 1 - smooth(0, step * 5, reach[k]);
+    // The fan's gentle curve.
+    if (fan) {
+        for (int k = 0; k < N; k++) {
+            float seed = coral_seed(var[k]);
+            vector q = P[k] - set(var[k] * pitch, 0, 0);
+            q.z += ch("../coral_curve") * q.x * q.x / max(H, 1e-3) + 0.03 * H * noise(q * 2 / H + seed);
+            P[k] = q + set(var[k] * pitch, 0, 0);
+        }
+    }
+    for (int k = 0; k < N; k++) {
+        float ht = clamp((P[k].y) / max(H, 1e-3), 0, 1);
+        if (par[k] < 0) {
+            emit(P[k], rad[k] * 1.3, 0, 0, var[k], 0);   // a foot where it is cemented down
+            continue;
+        }
+        int q = par[k];
+        bone(P[q], P[k], rad[q], rad[k], clamp(P[q].y / H, 0, 1), ht, tipness[q], tipness[k], var[k], minr);
+        if (kids[k] == 0 && !fan) {
+            // the axial corallite: an open cup at the tip
+            vector d = normalize(P[k] - P[q]);
+            emit(P[k] + d * rad[k] * 0.55, rad[k] * 0.42, ht, 1, var[k], 1);
+        }
+    }
+    // Radial corallites: small cups along the branches, leaning toward the tip.
+    float dens = ch("../coral_corallites");
+    if (!fan && dens > 0) {
+        float rc0 = max(rtip * ch("../coral_corallitesize"), minr);
+        for (int k = 0; k < N; k++) {
+            if (par[k] < 0) continue;
+            vector a = P[par[k]], b = P[k];
+            vector d = normalize(b - a);
+            float r = rad[k];
+            float area = 2 * PI * r * distance(a, b);
+            float count = dens * area / (9 * rc0 * rc0);
+            int m = int(count) + (rand(k * 1.37 + 0.5) < count - int(count));
+            vector x = abs(d.y) < 0.9 ? normalize(cross(d, UP)) : normalize(cross(d, {1, 0, 0}));
+            vector y = cross(d, x);
+            for (int j = 0; j < m; j++) {
+                float kk = k * 3.1 + j * 0.77;
+                float az = rand(kk) * 2 * PI;
+                vector out = x * cos(az) + y * sin(az);
+                float along = rand(kk + 0.3);
+                vector base = lerp(a, b, along) + out * r * 0.8;
+                vector cd = normalize(out + d * 0.9);
+                float rc = rc0 * fit01(rand(kk + 0.5), 0.8, 1.2);
+                float lc = rc * fit01(rand(kk + 0.6), 1.6, 2.6);
+                float tp = tipness[k];
+                emit(base, rc * 1.1, b.y / H, tp, var[k], 0);
+                emit(base + cd * lc * 0.5, rc, b.y / H, tp, var[k], 0);
+                emit(base + cd * lc, rc * 0.95, b.y / H, tp, var[k], 0);
+                emit(base + cd * lc * 1.15, rc * 0.55, b.y / H, tp, var[k], 1);
+            }
+        }
+    }
+    // Anastomosis: a sea fan's branch tips fuse with the nearest branch of another lineage.
+    float links = ch("../coral_links");
+    if (fan && links > 0) {
+        for (int k = 0; k < N; k++) {
+            if (kids[k] != 0 || rand(k * 2.71) > links) continue;
+            int anc[];
+            int a = k;
+            for (int s = 0; s < 8 && a >= 0; s++) { append(anc, a); a = par[a]; }
+            float best = step * 4;
+            int pick = -1;
+            for (int j = 0; j < N; j++) {
+                if (var[j] != var[k] || j == k) continue;
+                float dd = distance(P[j], P[k]);
+                if (dd >= best) continue;
+                int b = j, related = 0;
+                for (int s = 0; s < 8 && b >= 0; s++) {
+                    if (find(anc, b) >= 0) { related = 1; break; }
+                    b = par[b];
+                }
+                if (!related) { best = dd; pick = j; }
+            }
+            if (pick >= 0) bone(P[k], P[pick], rad[k], rad[pick], P[k].y / H, P[pick].y / H, 0, 0, var[k], minr);
+        }
+    }
+} else if (style == 3) {
+    // Tubes: each buds from the side of an older one near its foot, leans out, then grows up.
+    // Hollow (inner particles run past the rim), with a thin, flared, wavy rim.
+    for (int v = 0; v < max(chi("../variations"), 1); v++) {
+        float seed = coral_seed(v);
+        vector c = set(v * pitch, 0, 0);
+        float vh = H * fit01(rand(seed + 0.5), 0.8, 1.15);
         int nt = max(1, int(chi("../coral_tubes") * fit01(rand(seed + 1.1), 0.75, 1.3)));
         float wall = clamp(ch("../coral_wall"), 0.1, 0.95);
-        float turn = rand(seed + 1.9) * 2 * PI;
-        for (int i = 0; i < nt; i++) {
+        vector bp[], bd[];
+        float bl[], br[];
+        append(bp, c); append(bd, UP); append(bl, vh); append(br, R0);
+        for (int i = 1; i < nt; i++) {
             float k = seed + i * 7.31;
-            // Side by side on a sunflower spiral, so no tube's hollow cuts into its neighbour.
-            float az = i * radians(137.508) + turn;
+            int from = int(rand(k) * len(bp));
+            float az = rand(k + 0.2) * 2 * PI;
             vector out = set(cos(az), 0, sin(az));
-            vector p = out * R0 * 2.3 * sqrt(i + 0.3);
-            vector d = normalize(UP + out * fit01(rand(k + 0.3), 0.05, 0.3));
-            float L = vh * fit01(rand(k + 0.4), 0.4, 1.0);
-            float r = max(R0 * fit01(rand(k + 0.5), 0.75, 1.1), minr);
-            // A low mat joins the tube's foot to the middle of the cluster.
-            for (float f = 0; f <= 1; f += 0.1) emit(set(p.x * f, r * 0.3, p.z * f), r * 0.8, 0, v, 0);
-            float dist = 0;
+            float r = max(br[from] * fit01(rand(k + 0.5), 0.6, 1.0), minr * 2);
+            vector p = bp[from] + bd[from] * bl[from] * fit01(rand(k + 0.4), 0.0, 0.25) + out * (br[from] + r) * 0.75;
+            p.y = max(p.y, 0);
+            append(bp, p);
+            append(bd, normalize(out * fit01(rand(k + 0.6), 0.6, 1.4) + UP * 0.6));
+            append(bl, vh * fit01(rand(k + 0.7), 0.35, 0.9));
+            append(br, r);
+        }
+        // Walk each tube first; then hollow it, keeping its cavity clear of its neighbours' walls
+        // (a cavity cutting into another tube would open a slit in it).
+        vector sp[];
+        float sr[], sf[], sd[];
+        int st[];
+        float wig = ch("../coral_wiggle");
+        for (int i = 0; i < len(bp); i++) {
+            float k = seed + i * 7.31;
+            vector p = bp[i], d = bd[i];
+            float L = bl[i], r = br[i], dist = 0;
             while (dist < L + r * 2) {
                 float f = dist / L;
-                float rr = r * (1 + 0.3 * smooth(0.75, 1.0, f));
-                if (dist <= L) emit(p, rr, clamp(p.y / vh, 0, 1), v, 0);
-                if (f > 0.12) emit(p, max(rr * wall, minr), 0, v, 1);
-                float step = max(rr * wall * 0.35, voxel * 0.4);
-                vector w = vector(noise(p * 4 + k)) - 0.5;
-                d = normalize(d + w * wig * step * 4 + UP * upw * step);
+                float bulge = 1 + 0.18 * (noise(set(dist / r * 0.25, k, 0)) - 0.5) * 2;
+                float rr = r * bulge * (1 + 0.35 * smooth(0.82, 1.0, f));
+                append(sp, p); append(sr, rr); append(sf, f); append(st, i);
+                append(sd, dist <= L * (1 + 0.04 * (noise(set(k, dist, 3)) - 0.5)));
+                float step = max(rr * (1 - wall) * 0.6, voxel * 0.4);
+                vector w = vector(noise(p * 3 / H + k)) - 0.5;
+                d = normalize(d + w * wig * step * 4 / H + UP * ch("../coral_upward") * step * 3 / H);
                 p += d * step;
                 dist += step;
             }
         }
-    } else if (style != 1) {
-        // Branching (staghorn) or a sea fan (the same growth, flat in XY): every branch grows
-        // until it reaches the outline (a dome, or a half disc for the fan), splitting on the way.
-        vector sp[], sd[];
-        float sr[];
-        int sg[];
-        int roots = fan ? 1 : 3 + int(rand(seed + 0.3) * 4);
-        for (int i = 0; i < roots; i++) {
-            float k = seed + i * 3.3;
-            float az = (i + rand(k)) / roots * 2 * PI;
-            vector out = fan ? set(rand(k + 1.1) < 0.5 ? -1 : 1, 0, 0) : set(cos(az), 0, sin(az));
-            float lean = radians(fan ? fit01(rand(k + 1.3), 0, 10) : fit01(rand(k + 1.3), 10, 50));
-            append(sp, fan ? {0, 0, 0} : out * R0 * fit01(rand(k + 0.7), 0.5, 2.0));
-            append(sd, normalize(UP * cos(lean) + out * sin(lean)));
-            append(sr, R0 * fit01(rand(k + 1.7), 0.85, 1.1));
-            append(sg, 0);
-        }
-        vector shell = fan ? set(vh * 0.75, vh, 1e6) : set(vh * 0.8, vh, vh * 0.8);
-        int count = 0, nb = 0;
-        while (len(sp) > 0 && count < 200000 && nb < 3000) {
-            vector p = pop(sp);
-            vector d = pop(sd);
-            float r = pop(sr);
-            int g = pop(sg);
-            nb++;
-            float reach = fit01(rand(seed + nb * 3.7), 0.8, 1.0);
-            float L = max(vh * (reach - length(p / shell)) * 1.2, voxel * 4);
-            float r1 = max(r * taper, minr);
-            float dist = 0;
-            while (length(p / shell) < reach && dist < vh * 2) {
-                float rr = max(lerp(r, r1, clamp(dist / L, 0, 1)), minr);
-                float step = max(rr * 0.35, voxel * 0.4);
-                float k = seed + count * 0.6180339 + nb * 1.37;
-                vector w = vector(noise(p * 5 + seed)) - 0.5;
-                if (fan) w.z *= 0.1;
-                d = normalize(d + w * wig * step * 6 + UP * upw * step * 2);
-                if (fan) {
-                    // Spread sideways into a fan, flat in XY.
-                    d += set(p.x / max(vh, 1e-3), 0, 0) * step * 3;
-                    d.z *= 0.5;
-                    d = normalize(d);
-                }
-                if (d.y < 0.15) d = normalize(set(d.x, 0.15, d.z));   // never back into the ground
-                p += d * step;
-                dist += step;
-                vector at = fan ? p + set(0, 0, 0.25 * p.x * p.x / max(vh, 1e-3)) : p;
-                emit(at, rr, clamp(p.y / vh, 0, 1), v, 0);
-                if (g < gens && rand(k) < split * step) {
-                    vector ax = fan ? set(0, 0, rand(k + 0.2) < 0.5 ? 1 : -1)
-                                    : normalize(cross(d, vector(rand(set(k, 0.3, 0.9))) - 0.5));
-                    float a = ang * fit01(rand(k + 0.4), 0.7, 1.25);
-                    append(sp, p);
-                    append(sd, qrotate(quaternion(a, ax), d));
-                    append(sr, max(rr * 0.85, minr));
-                    append(sg, g + 1);
-                    d = qrotate(quaternion(-a * 0.35, ax), d);
-                }
-                count++;
+        float keep = voxel * 3;   // the thinnest wall that meshes whole
+        for (int j = 0; j < len(sp); j++) {
+            float rim = smooth(0.85, 1.0, sf[j]);
+            if (sd[j] > 0.5) emit(sp[j], sr[j], clamp(sf[j], 0, 1), rim, v, 0);
+            if (sf[j] <= 0.1) continue;
+            float ri = min(sr[j] * lerp(wall, lerp(wall, 0.95, 0.6), rim), sr[j] - keep);
+            for (int m = 0; m < len(sp); m++) {
+                if (st[m] == st[j] || sd[m] < 0.5) continue;
+                ri = min(ri, distance(sp[j], sp[m]) - sr[m] - keep);
             }
+            if (ri > minr) emit(sp[j], ri, 0, 0, v, 1);
         }
     }
 }
 '''
 
-CORAL_PIECE_VEX = r'''
-// The mesh of one variation: its variation and the nearest particle's height.
+CORAL_PIECE_VEX = CORAL_COMMON + r'''
+// The mesh: its variation, base-to-top height and tip closeness from the nearest particle.
 int near = nearpoint(1, @P);
 f@t = point(1, "t", near);
+f@tip = point(1, "tip", near);
 i@variant = point(1, "variant", near);
 '''
 
-BRAIN_VEX = FUNCS + r'''
-// Brain coral: a lumpy dome with meandering grooves (contour lines of a warped noise).
-int v = @ptnum / max(npoints(1), 1);
+BRAIN_SHAPE_VEX = CORAL_COMMON + r'''
+// Brain coral: a lumpy dome, one per variation side by side; u starts as noise for the pattern.
+float pitch = coral_pitch();
+int v = int(floor(@P.x / pitch + 0.5));
 i@variant = v;
-float seed = ch("../seed") * 101.3 + v * 17.17 + 5;
-vector dir = normalize(@P);
+float seed = coral_seed(v);
+vector c = set(v * pitch, 0, 0);
+vector dir = normalize(@P - c);
 float dome = ch("../coral_dome") * fit01(rand(seed + 0.5), 0.8, 1.15);
-vector p = dir * (1 + 0.22 * fbm(dir * 1.4 + seed, 3, 2.0, 0.5));
+vector p = dir * (1 + 0.18 * fbm(dir * 1.4 + seed, 3, 2.0, 0.5));
 p.x *= fit01(rand(seed + 0.6), 0.85, 1.15);
 p.y = p.y > 0 ? p.y * dome : p.y * 0.1;
-vector q = p * ch("../coral_grooves") + seed;
-q += (vector(noise(q * 0.5 + 3.1)) - 0.5) * 1.5;
-float ridge = smooth(0.15, 0.85, 0.5 + 0.5 * cos(2 * PI * 4 * noise(q)));
-float top = smooth(-0.05, 0.15, p.y);
-p += dir * ch("../coral_groovedepth") * (ridge - 0.5) * 2 * top;
-f@t = ridge * top;
-@P = p * 0.5;
+@P = c + p * 0.5 * ch("../coral_width");
+f@u = rand(@ptnum * 1.37 + seed);
 '''
 
-CORAL_FINISH_VEX = r'''
-// Polyps (small raised dots with a pit) and colour from base to tip.
-float seed = ch("../seed") * 101.3 + i@variant * 17.17;
+# Young's activator-inhibitor model of Turing patterns: a cell turns on when its near neighbours
+# (activator, radius r1) outweigh the ring around them (inhibitor, r1..r2). On a brain coral it
+# leaves the meandering valleys.
+BRAIN_TURING_VEX = r'''
+float lambda = ch("../coral_meander") * ch("../coral_width");
+float r1 = lambda * 0.3, r2 = lambda * 0.62;
+int near[] = nearpoints(0, @P, r2, 160);
+float a = 0, b = 0, na = 0, nb = 0;
+foreach (int j; near) {
+    if (point(0, "variant", j) != i@variant) continue;
+    float d = distance(@P, point(0, "P", j));
+    float u = point(0, "u", j);
+    if (d < r1) { a += u; na++; } else { b += u; nb++; }
+}
+float act = a / max(na, 1), inh = b / max(nb, 1);
+f@u = smooth(-0.04, 0.04, act - inh + (f@u - 0.5) * 0.02);
+'''
+
+BRAIN_FINISH_VEX = CORAL_COMMON + r'''
+// Valleys (u = 1) between rounded ridges with a groove along each crest; septa, the fine plates
+// across the valleys, run square to the valley.
+float lambda = ch("../coral_meander") * ch("../coral_width");
+vector g = 0;
+int near[] = nearpoints(0, @P, lambda * 0.25, 24);
+foreach (int j; near) {
+    vector dp = point(0, "P", j) - @P;
+    float l2 = dot(dp, dp);
+    if (l2 > 1e-12) g += (point(0, "u", j) - f@u) * dp / l2;
+}
+vector N = normalize(v@N);
+vector along = cross(N, g);
+along = length(along) > 1e-6 ? normalize(along) : {1, 0, 0};
+float u = smooth(0.2, 0.8, f@u);
+float top = smooth(-0.02, 0.1, (@P.y) / max(ch("../coral_width"), 1e-3));
+float ridge = ch("../coral_ridge") * lambda;
+float h = (1 - u) - 0.18 * (1 - smooth(0.0, 0.12, f@u));
+float septa = cos(2 * PI * dot(@P, along) / (lambda * 0.16)) * smooth(0.1, 0.4, f@u) * ch("../coral_septa");
+@P += N * ridge * (h + 0.12 * septa) * top;
+f@t = (1 - u) * top;
+f@tip = 0;
+'''
+
+CORAL_FINISH_VEX = CORAL_COMMON + r'''
+// Pores (small pits) on sea fans and tubes, and colour: base to tip (pale growing tips on a
+// branching colony), ridges lighter than valleys on a brain coral.
+int style = chi("../coral_style");
+float seed = coral_seed(i@variant);
 float amount = ch("../coral_polyps") * 0.01;
-if (amount > 0 && chi("../coral_style") != 1) {
+if (amount > 0 && (style == 2 || style == 3)) {
     float f1, f2;
     vector p1, p2;
     int s = 1;
-    vnoise(@P * ch("../coral_polypscale") + seed, {0.8, 0.8, 0.8}, s, f1, f2, p1, p2);
-    float bump = 1 - smooth(0.0, 0.4, f1);
-    float pit = 1 - smooth(0.0, 0.12, f1);
-    @P += v@N * amount * (bump - 0.6 * pit);
+    vnoise(@P * ch("../coral_polypscale") / ch("../coral_height") + seed, {0.8, 0.8, 0.8}, s, f1, f2, p1, p2);
+    @P -= v@N * amount * (1 - smooth(0.0, 0.3, f1)) * (1 - f@tip * 0.7);
 }
-vector col = lerp(chv("../coral_color_base"), chv("../coral_color_tip"), smooth(0.15, 1.0, f@t));
-v@Cd = clamp(col * (0.9 + 0.2 * noise(@P * 8 + seed)), 0, 1);
+float k = style == 0 ? f@tip : f@t;
+vector col = lerp(chv("../coral_color_base"), chv("../coral_color_tip"), smooth(0.05, 1.0, k));
+col *= 1 + 0.25 * (vector(rand(set(seed, 2.1, 3.7))) - 0.5);
+v@Cd = clamp(col * (0.9 + 0.2 * noise(@P * 8 / ch("../coral_height") + seed)), 0, 1);
 '''
 
 PLANT_VEX = r'''
@@ -910,6 +1182,7 @@ for (int v = 0; v < V; v++) {
 SPECIMEN_PRIMS_VEX = r'''
 // Every primitive knows its variation (Copy to Points picks pieces by it).
 if (!hasprimattrib(0, "variant") || i@variant < 0) i@variant = point(0, "variant", primpoint(0, @primnum, 0));
+s@__piece = itoa(i@variant);
 '''
 
 TAG_VEX = r'''
@@ -1057,8 +1330,15 @@ Rock:
     `f@convexity` and `f@layer` are kept for shading.
 
 Coral:
-    Branching (staghorn), Brain (meandering grooves), Sea Fan, Tube. Branches are joined as one
-    mesh (VDB); __Mesh Detail__ is the voxel size for a piece of size 1.
+    Branching (staghorn) and Sea Fan grow by space colonization: attractors mark the free room (a
+    dome, a flat half disc), each branch tip grows toward the attractors nearest to it and uses them
+    up, so branches spread out and never crowd. Branching colonies thicken with distance from their
+    tips, carry small leaning cups (radial corallites) and an open cup at each tip; sea fan
+    branches thicken by the pipe model and fuse where they meet, into a net. Brain coral's valleys
+    are a Turing pattern (Young's activator-inhibitor model) grown on the dome, with septa across
+    them. Tubes bud from one another, hollow, with thin flared rims. Branches are meshed as one
+    surface (VDB); __Mesh Detail__ is its voxel size. `f@t` runs from base to top, `f@tip` is 1 at
+    the growing tips.
 
 Plant:
     Grass Tuft, Leafy Plant, Shrub, Seaweed. Polygons with UVs and `s@part` (`blade`, `leaf`,
@@ -1170,30 +1450,43 @@ def _rock():
 def _coral():
     f = hou.FolderParmTemplate("coral_folder", "Coral", folder_type=hou.folderType.Tabs)
     f.setConditional(hou.parmCondType.HideWhen, _hide_type(1))
-    branchy = "{ coral_style == 1 } { coral_style == 3 }"
+    grown = "{ coral_style == 1 } { coral_style == 3 }"
     for t in _defaults([
         _style_menu("coral"),
         _float("coral_height", "Height", 1, 0.1, 2, hide="{ coral_style == 1 }"),
-        _float("coral_thickness", "Thickness", 0.05, 0.002, 0.2, hide="{ coral_style == 1 }",
-               help_text="Radius at the base (tube: the tube's radius)."),
-        _float("coral_taper", "Tip Taper", 0.55, 0.05, 1, hide=branchy),
-        _int("coral_generations", "Branch Generations", 3, 0, 8, hide=branchy),
-        _float("coral_split", "Branching", 3.5, 0, 20, hide=branchy, help_text="Splits per unit of length."),
-        _float("coral_angle", "Branch Angle", 35, 0, 90, hide=branchy),
-        _float("coral_wiggle", "Wiggle", 0.3, 0, 2, hide="{ coral_style == 1 }"),
+        _float("coral_width", "Width", 0.8, 0.1, 2, hide="{ coral_style == 3 }",
+               help_text="Of the room it grows into, over its height (brain: its diameter)."),
+        _float("coral_thickness", "Thickness", 0.04, 0.002, 0.2, hide="{ coral_style == 1 }",
+               help_text="Branch radius at the base (tube: the tube's radius)."),
+        _float("coral_taper", "Tip Thickness", 0.45, 0.05, 1, hide=grown, help_text="Tip radius over base radius."),
+        _int("coral_attractors", "Branch Density", 400, 10, 8000, hide=grown,
+             help_text="Attractors marking the room it grows into (space colonization)."),
+        _float("coral_step", "Segment Length", 0.03, 0.003, 0.2, hide=grown, help_text="Growth step over its height."),
+        _float("coral_reach", "Reach", 7, 2, 20, hide=grown, help_text="How far a branch senses free room, in segments."),
+        _int("coral_iterations", "Growth Steps", 60, 1, 400, hide=grown),
         _float("coral_upward", "Upward", 0.5, 0, 2, hide="{ coral_style == 1 }"),
+        _float("coral_wiggle", "Wiggle", 0.15, 0, 2, hide="{ coral_style == 1 }"),
+        _float("coral_corallites", "Corallites", 0.7, 0, 2, hide="{ coral_style != 0 }",
+               help_text="Small cups along the branches."),
+        _float("coral_corallitesize", "Corallite Size", 0.35, 0.1, 1, hide="{ coral_style != 0 }",
+               help_text="Over the tip radius."),
+        _float("coral_links", "Net", 0.7, 0, 1, hide="{ coral_style != 2 }",
+               help_text="How many branch tips fuse with a neighbour into a net."),
+        _float("coral_curve", "Curve", 0.15, -1, 1, hide="{ coral_style != 2 }"),
         _int("coral_tubes", "Tubes", 7, 1, 40, hide="{ coral_style != 3 }"),
-        _float("coral_wall", "Hollow", 0.75, 0.1, 0.95, hide="{ coral_style != 3 }",
+        _float("coral_wall", "Hollow", 0.8, 0.1, 0.95, hide="{ coral_style != 3 }",
                help_text="Inner radius over outer radius."),
         _float("coral_dome", "Dome Height", 0.6, 0.1, 1.5, hide="{ coral_style != 1 }"),
-        _float("coral_grooves", "Groove Scale", 3.5, 0.5, 12, hide="{ coral_style != 1 }"),
-        _float("coral_groovedepth", "Groove Depth", 0.03, 0, 0.15, hide="{ coral_style != 1 }"),
-        _float("coral_polyps", "Polyps", 0.4, 0, 2, hide="{ coral_style == 1 }"),
-        _float("coral_polypscale", "Polyp Scale", 60, 5, 300, hide="{ coral_style == 1 }"),
-        _float("coral_detail", "Mesh Detail", 0.008, 0.002, 0.05,
-               help_text="Voxel size for a piece of size 1 (smaller = finer, slower)."),
-        _color("coral_color_base", "Base Color", (0.55, 0.42, 0.33)),
-        _color("coral_color_tip", "Tip Color", (0.88, 0.78, 0.62)),
+        _float("coral_meander", "Valley Spacing", 0.08, 0.02, 0.3, hide="{ coral_style != 1 }",
+               help_text="Of the Turing pattern, over its width."),
+        _float("coral_ridge", "Ridge Height", 0.35, 0, 1, hide="{ coral_style != 1 }"),
+        _float("coral_septa", "Septa", 0.6, 0, 1, hide="{ coral_style != 1 }"),
+        _float("coral_polyps", "Pores", 0, 0, 2, hide="{ coral_style == 0 } { coral_style == 1 }"),
+        _float("coral_polypscale", "Pore Scale", 150, 5, 600, hide="{ coral_style == 0 } { coral_style == 1 }"),
+        _float("coral_detail", "Mesh Detail", 0.004, 0.001, 0.05, hide="{ coral_style == 1 }",
+               help_text="Voxel size (smaller = finer, slower)."),
+        _color("coral_color_base", "Base Color", (0.5, 0.38, 0.28)),
+        _color("coral_color_tip", "Tip Color", (0.9, 0.85, 0.75)),
     ], "branching"):
         f.addParmTemplate(t)
     return f
@@ -1373,59 +1666,90 @@ def _rock_net(sub):
     return uv
 
 
-def _coral_net(sub, variants):
-    skeleton = _wrangle(sub, "coral_skeleton", "detail", CORAL_SKELETON_VEX)
-    begin = sub.createNode("block_begin", "coral_each")
-    begin.parm("method").set("piece")
-    begin.setInput(0, skeleton)
-    outer = sub.createNode("vdbfromparticles", "coral_outer")
-    inner = sub.createNode("vdbfromparticles", "coral_inner")
-    for node, keep in ((outer, "outer"), (inner, "inner")):
+def _colonize(sub, prefix, seeded, iterations):
+    """A space colonization loop on seeded (nodes + attractors), run iterations times."""
+    begin = sub.createNode("block_begin", prefix + "_grow")
+    begin.parm("method").set("feedback")
+    begin.setInput(0, seeded)
+    attract = _wrangle(sub, prefix + "_attract", "point", SC_ATTRACT_VEX, begin)
+    attract.parm("group").set("att")
+    grow = _wrangle(sub, prefix + "_branch", "point", SC_GROW_VEX, attract)
+    grow.parm("group").set("node")
+    end = sub.createNode("block_end", prefix + "_grow_end")
+    end.parm("itermethod").set("count")
+    end.parm("method").set("feedback")
+    end.parm("iterations").setExpression(iterations)
+    end.parm("blockpath").set("../" + begin.name())
+    end.parm("templatepath").set("../" + begin.name())
+    begin.parm("blockpath").set("../" + end.name())
+    end.setInput(0, grow)
+    return end
+
+
+def _coral_net(sub):
+    seeded = _wrangle(sub, "coral_seed", "detail", CORAL_SEED_VEX)
+    grown = _colonize(sub, "coral", seeded, 'if(ch("../coral_style") == 0 || ch("../coral_style") == 2, ch("../coral_iterations"), 1)')
+    skeleton = _wrangle(sub, "coral_skeleton", "detail", CORAL_SKELETON_VEX, grown)
+    volumes = []
+    for keep in ("outer", "inner"):
         # The VDB's own group parameter is for a reference VDB, so split the particles first.
         split = _wrangle(sub, "coral_%s_points" % keep, "point",
-                         'if (!inpointgroup(0, "%s", @ptnum)) removepoint(0, @ptnum);' % keep, begin)
-        node.setInput(0, split)
-        node.parm("voxelsize").setExpression('ch("../coral_detail")')
-        node.parm("minvoxelradius").set(0.5)
+                         'if (!inpointgroup(0, "%s", @ptnum)) removepoint(0, @ptnum);' % keep, skeleton)
+        vdb = sub.createNode("vdbfromparticles", "coral_" + keep)
+        vdb.setInput(0, split)
+        vdb.parm("voxelsize").setExpression('ch("../coral_detail")')
+        vdb.parm("minvoxelradius").set(0.5)
+        volumes.append(vdb)
     hollow = sub.createNode("vdbcombine", "coral_hollow")
     hollow.parm("operation").set("sdfdifference")
-    hollow.setInput(0, outer)
-    hollow.setInput(1, inner)
-    solid = _switch(sub, "coral_tube", 'ch("../coral_style") == 3', [outer, hollow])
+    hollow.setInput(0, volumes[0])
+    hollow.setInput(1, volumes[1])
     smooth = sub.createNode("vdbsmoothsdf", "coral_smooth")
-    # Smoothing eats features under ~2 voxels: none for the thin sea fan, little for tube walls.
-    smooth.parm("iterations").setExpression('(ch("../coral_style") == 2) ? 0 : ((ch("../coral_style") == 3) ? 1 : 2)')
-    smooth.setInput(0, solid)
+    # Smoothing eats features under ~2 voxels: none for the thin sea fan.
+    smooth.parm("iterations").setExpression('if(ch("../coral_style") == 2, 0, 1)')
+    smooth.setInput(0, hollow)
     mesh = sub.createNode("convertvdb", "coral_mesh")
     mesh.parm("conversion").set("poly")
+    mesh.parm("adaptivity").set(0.05)
     mesh.setInput(0, smooth)
-    piece = _wrangle(sub, "coral_piece", "point", CORAL_PIECE_VEX, mesh, begin)
-    end = sub.createNode("block_end", "coral_each_end")
-    end.parm("itermethod").set("pieces")
-    end.parm("method").set("merge")
-    end.parm("class").set("point")
-    end.parm("useattrib").set(1)
-    end.parm("attrib").set("variant")
-    end.parm("blockpath").set("../coral_each")
-    end.parm("templatepath").set("../coral_each")
-    begin.parm("blockpath").set("../coral_each_end")
-    end.setInput(0, piece)
+    piece = _wrangle(sub, "coral_piece", "point", CORAL_PIECE_VEX, mesh, skeleton)
 
+    cells = _wrangle(sub, "brain_cells", "detail", CORAL_COMMON + '''
+for (int v = 0; v < max(chi("../variations"), 1); v++) addpoint(0, set(v * coral_pitch(), 0, 0));
+''')
     sphere = sub.createNode("sphere", "brain_sphere")
     sphere.parm("type").set("poly")
-    sphere.parm("freq").setExpression('clamp(int(0.6 / ch("../coral_detail")), 16, 90)')
+    sphere.parm("freq").setExpression('clamp(int(3.8 / ch("../coral_meander")), 10, 120)')
     copy = sub.createNode("copytopoints::2.0", "brain_copies")
     copy.setInput(0, sphere)
-    copy.setInput(1, variants)
-    brain = _wrangle(sub, "brain_shape", "point", BRAIN_VEX, copy, sphere)
-    seat = _wrangle(sub, "brain_seat", "detail", SEAT_VEX, brain)
+    copy.setInput(1, cells)
+    shape = _wrangle(sub, "brain_shape", "point", BRAIN_SHAPE_VEX, copy)
+    begin = sub.createNode("block_begin", "brain_turing")
+    begin.parm("method").set("feedback")
+    begin.setInput(0, shape)
+    turing = _wrangle(sub, "brain_activator_inhibitor", "point", BRAIN_TURING_VEX, begin)
+    end = sub.createNode("block_end", "brain_turing_end")
+    end.parm("itermethod").set("count")
+    end.parm("method").set("feedback")
+    end.parm("iterations").set(10)
+    end.parm("blockpath").set("../brain_turing")
+    end.parm("templatepath").set("../brain_turing")
+    begin.parm("blockpath").set("../brain_turing_end")
+    end.setInput(0, turing)
+    blur = sub.createNode("attribblur", "brain_soften")
+    blur.parm("attributes").set("u")
+    blur.parm("iterations").set(2)
+    blur.setInput(0, end)
+    brain = _wrangle(sub, "brain_relief", "point", BRAIN_FINISH_VEX, _normal(sub, "brain_normal", blur))
 
-    style = _switch(sub, "coral_style", 'ch("../coral_style") == 1', [end, seat])
-    normal = _normal(sub, "coral_normal", style)
-    finish = _wrangle(sub, "coral_finish", "point", CORAL_FINISH_VEX, normal)
-    normal2 = _normal(sub, "coral_normal2", finish)
+    style = _switch(sub, "coral_style", 'ch("../coral_style") == 1', [piece, brain])
+    seat = _wrangle(sub, "coral_seat", "detail", SEAT_VEX, style)
+    finish = _wrangle(sub, "coral_finish", "point", CORAL_FINISH_VEX, _normal(sub, "coral_normal", seat))
+    clean = sub.createNode("attribdelete", "coral_clean")
+    clean.parm("ptdel").set("u")
+    clean.setInput(0, _normal(sub, "coral_normal2", finish))
     uv = sub.createNode("uvunwrap", "coral_uv")
-    uv.setInput(0, normal2)
+    uv.setInput(0, clean)
     return uv
 
 
@@ -1485,19 +1809,29 @@ def build() -> str:
     inside.parm("attrib").set("__inside")
     place = _wrangle(sub, "place", "point", PLACE_VEX, inside, avoid)
 
-    variants = _wrangle(sub, "variants", "detail", VARIANTS_VEX)
     specimens = _switch(sub, "specimen", 'clamp(ch("../type"), 0, 2)',
-                        [_rock_net(sub), _coral_net(sub, variants), _plant_net(sub)])
+                        [_rock_net(sub), _coral_net(sub), _plant_net(sub)])
     prims = _wrangle(sub, "variant_prims", "primitive", SPECIMEN_PRIMS_VEX, specimens)
+    # Pack each variation once, then copy the packed pieces: packing in Copy to Points instead
+    # took a minute for a million-polygon coral.
+    pack = sub.createNode("pack", "pack_variants")
+    pack.setInput(0, prims)
+    pack.parm("packbyname").set(1)
+    pack.parm("nameattribute").set("__piece")
+    pack.parm("packedfragments").set(0)
+    pack.parm("transfer_attributes").set("variant")
+    pack.parm("pivot").set("origin")   # each packed piece's point sits where it grows
     copy = sub.createNode("copytopoints::2.0", "copy")
-    copy.setInput(0, prims)
+    copy.setInput(0, pack)
     copy.setInput(1, place)
     copy.parm("useidattrib").set(1)
     copy.parm("idattrib").set("variant")
-    copy.parm("pack").set(1)
-    copy.parm("pivot").set("origin")   # each packed piece's point sits where it grows
+    copy.parm("pivot").set("origin")
     tag = _wrangle(sub, "tag", "primitive", TAG_VEX, copy)
-    pieces = _switch(sub, "pack", 'ch("../pack")', [_unpack(sub, "unpack", tag), tag])
+    unpacked = sub.createNode("attribdelete", "unpacked_clean")
+    unpacked.parm("primdel").set("__piece")
+    unpacked.setInput(0, _unpack(sub, "unpack", tag))
+    pieces = _switch(sub, "pack", 'ch("../pack")', [unpacked, tag])
 
     cover = _wrangle(sub, "cover_tag", "primitive", TAG_VEX, _cover_net(sub, grow))
     made = _switch(sub, "made", 'ch("../type") == 3', [pieces, cover])

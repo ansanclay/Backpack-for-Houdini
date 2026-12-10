@@ -57,6 +57,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - Rocks: a jointed block (fracture planes a little off square) weathered round from its corners,
     with sharp fresh breaks, cleavage steps, strata worn back unevenly (differential erosion) and
     honeycomb hollows (tafoni) in the soft layers
+  - Corals: branching colonies and sea fans grow by space colonization toward the free room
+    (fans thicken by the pipe model and fuse into a net), brain coral's valleys are a Turing
+    pattern (activator-inhibitor) with septa across them, tube sponges bud hollow tubes
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -425,6 +428,9 @@ MIT
   `variant`)이고, 아무것도 연결하지 않으면 모든 베리에이션을 한 줄로 보여 줍니다
   - 돌: 절리면(조금씩 비뚤어진 파쇄면)으로 갈라진 블록이 모서리부터 둥글게 풍화(구상 풍화)되고, 날카로운
     새 파단면, 벽개 계단, 고르지 않게 깎인 지층(차별 침식), 무른 층의 벌집 구멍(타포니)이 생깁니다
+  - 산호: 가지형 군체와 부채산호는 빈 공간을 향해 자라는 공간 군집화(space colonization)로 만들고(부채는
+    파이프 모델로 굵어지며 가지끼리 붙어 그물이 됨), 뇌산호의 골은 튜링 패턴(활성-억제)에 격벽이 가로지르며,
+    튜브 해면은 속이 빈 관이 옆에서 싹터 나옵니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
