@@ -42,6 +42,12 @@ _CORAL = dict(coral_height=1, coral_width=0.8, coral_thickness=0.04, coral_taper
               coral_polypscale=150, coral_detail=0.004,
               coral_color_base=(0.5, 0.38, 0.28), coral_color_tip=(0.9, 0.85, 0.75))
 
+_PLANT = dict(plant_count=35, plant_height=0.5, plant_width=0.012, plant_leafsize=0.2, plant_bend=1.2, plant_spread=0.6,
+              plant_leafangle=50, plant_stem=0.007, plant_petiole=0.35, plant_serration=0, plant_veins=0, plant_ruffle=0,
+              plant_dry=0.4, plant_heads=0.3, plant_attractors=700, plant_iterations=60, plant_current=0.4,
+              plant_bladders=1, plant_segments=10, plant_color_base=(0.16, 0.26, 0.08),
+              plant_color_tip=(0.42, 0.55, 0.2), plant_color_stem=(0.2, 0.3, 0.1))
+
 PRESETS = {
     "boulder": dict(_ROCK),
     "pebble": dict(_ROCK, rock_prop=(1, 0.45, 0.72), rock_propvar=0.25, rock_jitter=25, rock_facets=3, rock_weather=0.92,
@@ -64,18 +70,18 @@ PRESETS = {
     "tube": dict(_CORAL, coral_height=0.8, coral_thickness=0.08, coral_upward=0.6, coral_wiggle=0.2,
                  coral_polyps=0.25, coral_polypscale=60, coral_detail=0.006,
                  coral_color_base=(0.45, 0.25, 0.5), coral_color_tip=(0.72, 0.52, 0.8)),
-    "grass": dict(plant_count=40, plant_height=0.5, plant_width=0.015, plant_bend=0.9, plant_spread=0.5,
-                  plant_segments=6, plant_color_base=(0.12, 0.25, 0.07), plant_color_tip=(0.45, 0.6, 0.2)),
-    "leafy": dict(plant_count=12, plant_height=0.35, plant_width=0.07, plant_leafsize=0.22, plant_bend=0.6,
-                  plant_leafangle=55, plant_stem=0.008, plant_segments=8, plant_color_base=(0.1, 0.3, 0.08),
-                  plant_color_tip=(0.25, 0.5, 0.15), plant_color_stem=(0.2, 0.3, 0.1)),
-    "shrub": dict(plant_count=6, plant_height=0.8, plant_width=0.03, plant_leafsize=0.06, plant_generations=3,
-                  plant_spread=0.6, plant_stem=0.015, plant_bend=0.3, plant_leafangle=45, plant_segments=6,
-                  plant_color_base=(0.12, 0.28, 0.08), plant_color_tip=(0.3, 0.45, 0.12),
-                  plant_color_stem=(0.25, 0.18, 0.12)),
-    "seaweed": dict(plant_count=6, plant_height=1.2, plant_width=0.06, plant_bend=0.5, plant_spread=0.3,
-                    plant_ruffle=0.5, plant_segments=30, plant_color_base=(0.25, 0.22, 0.06),
-                    plant_color_tip=(0.45, 0.42, 0.12)),
+    "grass": dict(_PLANT),
+    "leafy": dict(_PLANT, plant_count=14, plant_height=0.35, plant_width=0.08, plant_leafsize=0.2, plant_bend=0.8,
+                  plant_leafangle=50, plant_stem=0.007, plant_petiole=0.35, plant_serration=0.6, plant_veins=0.6,
+                  plant_ruffle=0.15, plant_dry=0.3, plant_segments=10, plant_color_base=(0.1, 0.26, 0.07),
+                  plant_color_tip=(0.3, 0.52, 0.15), plant_color_stem=(0.22, 0.32, 0.1)),
+    "shrub": dict(_PLANT, plant_count=3, plant_height=0.8, plant_width=0.022, plant_leafsize=0.05, plant_bend=0.3,
+                  plant_spread=0.8, plant_leafangle=50, plant_stem=0.02, plant_petiole=0.2, plant_serration=0,
+                  plant_veins=0.3, plant_ruffle=0, plant_dry=0.2, plant_segments=5, plant_color_base=(0.1, 0.24, 0.06),
+                  plant_color_tip=(0.3, 0.45, 0.12), plant_color_stem=(0.27, 0.2, 0.14)),
+    "seaweed": dict(_PLANT, plant_count=5, plant_height=1.2, plant_width=0.07, plant_bend=0.5, plant_spread=0.3,
+                    plant_ruffle=0.6, plant_dry=0, plant_segments=24, plant_color_base=(0.17, 0.13, 0.04),
+                    plant_color_tip=(0.38, 0.3, 0.09), plant_color_stem=(0.2, 0.15, 0.05)),
     "moss": dict(cover_amount=0.7, cover_patchscale=1.5, cover_thickness=0.02, cover_lumps=0.8,
                  cover_lumpscale=12, cover_detail=0.02, cover_fuzz=1, cover_fuzzdensity=1500,
                  cover_fuzzlength=0.008, cover_color1=(0.13, 0.25, 0.05), cover_color2=(0.35, 0.45, 0.1),
@@ -930,8 +936,83 @@ col *= 1 + 0.25 * (vector(rand(set(seed, 2.1, 3.7))) - 0.5);
 v@Cd = clamp(col * (0.9 + 0.2 * noise(@P * 8 / ch("../coral_height") + seed)), 0, 1);
 '''
 
-PLANT_VEX = r'''
-// Plants: grass tufts, leafy plants, shrubs or seaweed, per variation, as polygons with UVs.
+PLANT_COMMON = FUNCS + r'''
+float plant_seed(int v) { return ch("../seed") * 101.3 + v * 17.17 + 11; }
+// Shrubs grow side by side, this far apart along X (moved back to the origin when built).
+float plant_pitch() { return 3 * ch("../plant_height") * max(ch("../plant_spread"), 0.5) + 1; }
+'''
+
+PLANT_SEED_VEX = PLANT_COMMON + r'''
+// Space colonization for shrubs: attractors fill the crown (thinned in places, so it has gaps);
+// one to three stems start at the foot.
+int style = chi("../plant_style");
+float H = ch("../plant_height");
+float step = H * 0.03;
+addpointattrib(0, "target", -1);
+addpointattrib(0, "parent", -1);
+addpointattrib(0, "dir", {0, 1, 0});
+addpointattrib(0, "lead", 0);
+addpointattrib(0, "variant", 0);
+float infl = step * 9, kill = step * 2, inertia = 0.6, wiggle = 0.3;
+vector trop = {0.0, 0.12, 0.0};
+setdetailattrib(0, "sc_step", step);
+setdetailattrib(0, "sc_infl", infl);
+setdetailattrib(0, "sc_kill", kill);
+setdetailattrib(0, "sc_tropism", trop);
+setdetailattrib(0, "sc_inertia", inertia);
+setdetailattrib(0, "sc_wiggle", wiggle);
+if (style != 2) return;
+float pitch = plant_pitch();
+float spread = ch("../plant_spread");
+for (int v = 0; v < max(chi("../variations"), 1); v++) {
+    float seed = plant_seed(v);
+    vector c = set(v * pitch, 0, 0);
+    float vh = H * fit01(rand(seed + 0.5), 0.8, 1.15);
+    float rx = vh * 0.55 * spread * fit01(rand(seed + 0.6), 0.85, 1.2);
+    float rz = vh * 0.55 * spread * fit01(rand(seed + 0.7), 0.85, 1.2);
+    vector rad = set(rx, vh * 0.48, rz);
+    vector mid = set((rand(seed + 0.8) - 0.5) * 0.15 * vh, vh * 0.5, (rand(seed + 0.9) - 0.5) * 0.15 * vh);
+    int na = int(chi("../plant_attractors") * fit01(rand(seed + 1.1), 0.8, 1.2));
+    int made = 0;
+    for (int i = 0; i < na * 3 && made < na; i++) {
+        float k = seed + i * 0.618;
+        vector d = sample_direction_uniform(set(rand(k + 0.1), rand(k + 0.2)));
+        float rr = rand(k + 0.3);
+        vector p = mid + d * pow(rr, 0.33) * rad;
+        if (p.y < vh * 0.08) continue;
+        if (noise(p * 2.5 / vh + seed) < 0.38) continue;
+        int pt = addpoint(0, c + p);
+        setpointgroup(0, "att", pt, 1);
+        setpointattrib(0, "variant", pt, v);
+        made++;
+    }
+    // A shrub: several stems from the foot, leaning apart.
+    int roots = 2 + int(rand(seed + 0.3) * 4);
+    for (int i = 0; i < roots; i++) {
+        float k = seed + i * 3.3;
+        float az = (i + 0.6 * rand(k)) / roots * 2 * PI;
+        vector out = set(cos(az), 0, sin(az));
+        float lean = fit01(rand(k + 1.3), 0.25, 0.7) * spread;
+        vector d = normalize(set(0.0, 1.0, 0.0) + out * lean);
+        float off = step * fit01(rand(k + 0.4), 1.0, 3.0);
+        int pt = addpoint(0, c + out * off);
+        setpointgroup(0, "node", pt, 1);
+        setpointattrib(0, "variant", pt, v);
+        setpointattrib(0, "dir", pt, d);
+        setpointattrib(0, "lead", pt, 1);
+    }
+}
+'''
+
+PLANT_VEX = PLANT_COMMON + r'''
+// Plants, each variation at the origin, as polygons with UVs and s@part:
+//   grass:   tillers of distichous blades that arch under their own weight (an elastica), dry
+//            tips, nodding seed heads;
+//   leafy:   leaves in a golden-angle spiral up a stem, old and large below, young above, each
+//            on a petiole, with a serrate margin fed by pinnate veins, drooping under its weight;
+//   shrub:   branches grown by space colonization, thickened by the pipe model, leafy twigs;
+//   seaweed: a holdfast, buoyant stipes leaning with the current, blades streaming from gas
+//            bladders, their margins ruffled by excess growth.
 int newpt(vector p; float t; int v; vector cd) {
     int pt = addpoint(geoself(), p);
     setpointattrib(geoself(), "t", pt, t);
@@ -951,13 +1032,7 @@ void face(int a; int b; int c; int d; int v; string part; vector ua; vector ub; 
     setvertexattrib(geoself(), "uv", pr, 3, ub);
 }
 
-// A grid of rows x cols positions (row by row) as quads.
-void sheet(vector P[]; int rows; int cols; int v; string part; float t0; float t1; vector c0; vector c1) {
-    int ids[];
-    for (int r = 0; r < rows; r++) {
-        float f = float(r) / (rows - 1);
-        for (int c = 0; c < cols; c++) append(ids, newpt(P[r * cols + c], lerp(t0, t1, f), v, lerp(c0, c1, f)));
-    }
+void grid(int ids[]; int rows; int cols; int v; string part) {
     for (int r = 0; r < rows - 1; r++) {
         for (int c = 0; c < cols - 1; c++) {
             float u0 = float(c) / (cols - 1), u1 = float(c + 1) / (cols - 1);
@@ -969,7 +1044,7 @@ void sheet(vector P[]; int rows; int cols; int v; string part; float t0; float t
 }
 
 // A tube along pts (parallel-transported rings), closed at the tip.
-void tube(vector pts[]; float rad[]; int sides; int v; string part; vector cd) {
+void tube(vector pts[]; float rad[]; int sides; int v; string part; vector c0; vector c1) {
     int n = len(pts);
     if (n < 2) return;
     vector t0 = normalize(pts[1] - pts[0]);
@@ -980,75 +1055,160 @@ void tube(vector pts[]; float rad[]; int sides; int v; string part; vector cd) {
         x = normalize(x - tn * dot(x, tn));
         vector y = cross(tn, x);
         float f = float(i) / (n - 1);
-        for (int s = 0; s < sides; s++) {
+        vector cd = lerp(c0, c1, f);
+        for (int s = 0; s <= sides; s++) {
             float a = 2 * PI * s / sides;
             append(ring, newpt(pts[i] + (x * cos(a) + y * sin(a)) * rad[i], f, v, cd));
         }
     }
-    for (int i = 0; i < n - 1; i++) {
-        for (int s = 0; s < sides; s++) {
-            int s1 = (s + 1) % sides;
-            float u0 = float(s) / sides, u1 = float(s + 1) / sides;
-            float v0 = float(i) / (n - 1), v1 = float(i + 1) / (n - 1);
-            face(ring[i * sides + s], ring[i * sides + s1], ring[(i + 1) * sides + s1], ring[(i + 1) * sides + s],
-                 v, part, set(u0, v0, 0), set(u1, v0, 0), set(u1, v1, 0), set(u0, v1, 0));
-        }
-    }
+    grid(ring, n, sides + 1, v, part);
     int cap[];
-    for (int s = 0; s < sides; s++) append(cap, ring[(n - 1) * sides + s]);
+    for (int s = 0; s < sides; s++) append(cap, ring[(n - 1) * (sides + 1) + s]);
     int pr = addprim(geoself(), "poly", cap);
     setprimattrib(geoself(), "part", pr, part);
     setprimattrib(geoself(), "variant", pr, v);
 }
 
-// Across a direction, so that the sheet's front faces up.
-vector side_of(vector dir) {
-    vector h = set(dir.x, 0, dir.z);
-    if (length(h) < 1e-4) h = {1, 0, 0};
-    return normalize(cross(normalize(h), {0, 1, 0}));
+// The centre line of a strand bending under its own weight: a planar elastica in the vertical
+// plane of d0, relaxed a few times (curvature = bending moment of the weight beyond / stiffness).
+// w: weight per segment, stiff: stiffness per segment (both relative), tip: a weight at the end.
+// flex is about the droop in radians of a straight, even strand held out level.
+void elastica(vector base; vector d0; float L; int n; float w[]; float stiff[]; float flex; float tip; export vector P[]) {
+    vector UP = {0, 1, 0};
+    vector s = cross(d0, UP);
+    if (length(s) < 1e-4) s = {0, 0, 1};
+    s = normalize(s);
+    vector hd = normalize(cross(UP, s));
+    float ds = L / n;
+    float th[];
+    resize(th, n);
+    resize(P, n + 1);
+    float total = tip;
+    for (int i = 0; i < n; i++) total += w[i];
+    for (int it = 0; it < 8; it++) {
+        float acc = 0;
+        P[0] = base;
+        for (int i = 0; i < n; i++) {
+            acc += th[i];
+            P[i + 1] = P[i] + qrotate(quaternion(-acc, s), d0) * ds;
+        }
+        if (it == 7) break;
+        for (int i = 0; i < n; i++) {
+            float M = tip * dot(P[n] - P[i], hd);
+            for (int j = i; j < n; j++) M += w[j] * dot((P[j] + P[j + 1]) * 0.5 - P[i], hd);
+            M /= max(total, 1e-6) * L;
+            th[i] = lerp(th[i], clamp(flex * 6 * M / max(stiff[i], 1e-3) / n, -0.5, 0.5), 0.5);
+        }
+    }
 }
 
-// A leaf: narrow stalk, widest near 40%, pointed tip, folded along the midrib, drooping.
-void leaf(vector base; vector dir; vector side; float L; float W; float droop; float fold; int segs; int v; vector c0; vector c1) {
-    int cols = 5;
-    vector P[];
-    vector c = base, d = normalize(dir);
-    for (int i = 0; i <= segs; i++) {
-        float f = float(i) / segs;
-        float w = W * pow(max(sin(PI * pow(f, 0.75)), 0), 0.8) * smooth(0.0, 0.15, f);
-        vector nrm = normalize(cross(side, d));
-        for (int j = 0; j < cols; j++) {
-            float u = float(j) / (cols - 1) * 2 - 1;
-            append(P, c + side * u * w * 0.5 + nrm * fold * abs(u) * w * 0.5);
+// A blade along the centre line P (widths wid): folded along the midrib, cupped, its margin
+// ruffled (excess growth at the edge), with serrate teeth and pinnate veins that run from the
+// midrib toward the tip, one into each tooth (colour, and the blade puckers between them).
+void lamina(vector P[]; float wid[]; vector side0; float twist; float fold; float cup; float ruffle; float rfreq;
+            float serr; int teeth; float veins; float L; int cols; int v; string part; float seed;
+            vector c0; vector c1; vector cvein; float dry; vector cdry) {
+    int rows = len(P);
+    int ids[];
+    vector s = side0;
+    float ph0 = rand(seed + 3.3);
+    for (int r = 0; r < rows; r++) {
+        float f = float(r) / (rows - 1);
+        vector t = normalize(P[min(r + 1, rows - 1)] - P[max(r - 1, 0)]);
+        s = normalize(s - t * dot(s, t));
+        if (r > 0) s = qrotate(quaternion(twist / (rows - 1), t), s);
+        vector nrm = normalize(cross(s, t));
+        float w = wid[r];
+        float tooth = 0;
+        if (serr > 0 && teeth > 0) {
+            float ph = f * teeth + ph0;
+            tooth = (1 - (ph - floor(ph))) * smooth(0.06, 0.2, f) * (1 - smooth(0.85, 1.0, f));
         }
-        c += d * (L / segs);
-        d = qrotate(quaternion(-droop / segs, side), d);
+        vector col = lerp(c0, c1, f);
+        col = lerp(col, cdry, smooth(1 - dry, min(1 - dry + 0.12, 1.0), f) * (dry > 0));
+        for (int c = 0; c < cols; c++) {
+            float u = float(c) / (cols - 1) * 2 - 1;
+            float au = abs(u);
+            float ww = w * (1 - serr * 0.16 * tooth * au * au * au);
+            vector off = s * u * ww * 0.5 + nrm * (fold * au + cup * u * u) * ww * 0.5;
+            if (ruffle > 0) off += nrm * ruffle * ww * 0.3 * au * au * sin(f * rfreq * 2 * PI + u * 1.3 + seed);
+            vector cd = col;
+            if (veins > 0) {
+                float reach = w * 0.5 / max(L * 1.1, 1e-5) * teeth;
+                float ph = f * teeth + ph0 + (1 - au) * reach;
+                float lateral = 1 - smooth(0.0, 0.09, abs(ph - floor(ph + 0.5)));
+                float vein = max(lateral * (1 - smooth(0.8, 1.0, au)), 1 - smooth(0.0, 0.12, au));
+                vein *= smooth(0.0, 0.05, f) * (1 - smooth(0.9, 1.0, f));
+                off -= nrm * veins * w * 0.025 * (1 - vein) * (1 - au * au);
+                cd = lerp(cd, cvein, vein * veins * 0.55);
+            }
+            append(ids, newpt(P[r] + off, f, v, cd));
+        }
     }
-    sheet(P, segs + 1, cols, v, "leaf", 0, 1, c0, c1);
+    grid(ids, rows, cols, v, part);
 }
 
-// A blade (shape 0: tapering grass) or frond (shape 1: wide, ruffled seaweed).
-void ribbon(vector base; vector dir; vector side; float L; float W; float bend; float twist; float ruffle;
-            int shape; int segs; int cols; int v; string part; float seed; vector c0; vector c1) {
-    vector P[];
-    vector c = base, d = normalize(dir), s = normalize(side);
+// A grass blade: tapering to a point, channelled, arching under its weight.
+void grass_blade(vector base; vector d0; float L; float W; float flex; float twist; float dry; int segs;
+                 int v; float seed; vector c0; vector c1; vector cdry) {
+    float w[], st[], wid[];
+    float fold = 0.35;
     for (int i = 0; i <= segs; i++) {
         float f = float(i) / segs;
-        float w = shape == 0 ? W * pow(1 - f, 0.6) : W * smooth(0.0, 0.1, f) * pow(max(1 - pow(f, 4), 0), 0.5);
-        vector nrm = normalize(cross(s, d));
-        for (int j = 0; j < cols; j++) {
-            float u = float(j) / (cols - 1) * 2 - 1;
-            vector off = s * u * w * 0.5;
-            if (ruffle > 0) off += nrm * ruffle * w * 0.5 * u * u * sin(f * 40 + u * 3 + seed);
-            append(P, c + off);
-        }
-        c += d * (L / segs);
-        float b = shape == 0 ? bend * 2.2 * f : bend * sin(f * PI * 2 + seed);
-        d = normalize(qrotate(quaternion(-b / segs, s), d));
-        s = qrotate(quaternion(twist / segs, d), s);
-        s = normalize(s - d * dot(s, d));
+        append(wid, W * lerp(0.55, 1.0, smooth(0.0, 0.1, f)) * pow(max(1 - f, 0), 0.7));
     }
-    sheet(P, segs + 1, cols, v, part, 0, 1, c0, c1);
+    for (int i = 0; i < segs; i++) {
+        float f = (i + 0.5) / segs;
+        float wi = (wid[i] + wid[i + 1]) * 0.5;
+        append(w, wi);
+        append(st, wi / W * pow((0.3 + fold * (1 - f)) / (0.3 + fold), 2));
+    }
+    vector P[];
+    elastica(base, d0, L, segs, w, st, flex, 0, P);
+    vector side = cross(d0, {0, 1, 0});
+    side = length(side) < 1e-4 ? {1, 0, 0} : normalize(side);
+    lamina(P, wid, side, twist, fold * 0.6, 0, 0, 0, 0, 0, 0, L, 3, v, "blade", seed, c0, c1, c1, dry, cdry);
+}
+
+// A herb or shrub leaf: a petiole, then an ovate blade turned toward level that droops.
+void herb_leaf(vector node; vector dp; float L; float W; float petiole; float pr; float flex; float serr;
+               float veins; float ruffle; int segs; int cols; int v; float seed; vector c0; vector c1;
+               vector cpet; float dry; vector cdry) {
+    vector UP = {0, 1, 0};
+    vector out = set(dp.x, 0, dp.z);
+    out = length(out) < 1e-4 ? {1, 0, 0} : normalize(out);
+    vector base = node;
+    float Lp = L * petiole;
+    if (Lp > 1e-4) {
+        vector pts[];
+        float rr[];
+        for (int i = 0; i <= 3; i++) {
+            float f = i / 3.0;
+            append(pts, node + dp * Lp * f + UP * Lp * 0.15 * sin(PI * f));
+            append(rr, pr * lerp(1.0, 0.7, f));
+        }
+        tube(pts, rr, 4, v, "stem", cpet, cpet);
+        base = pts[3];
+    }
+    vector d0 = normalize(dp + out * 0.7);
+    int teeth = serr > 0 ? int(fit01(rand(seed + 7.1), 7, 13)) : 0;
+    int n = max(segs, teeth * 3);
+    float w[], st[], wid[];
+    for (int i = 0; i <= n; i++) {
+        float f = float(i) / n;
+        append(wid, W * pow(max(sin(PI * pow(f, 0.65)), 0), 0.85));
+    }
+    for (int i = 0; i < n; i++) {
+        float wi = (wid[i] + wid[i + 1]) * 0.5;
+        append(w, wi + W * 0.05);
+        append(st, 0.4 + 0.6 * wi / W);
+    }
+    vector P[];
+    elastica(base, d0, L, n, w, st, flex, 0, P);
+    vector side = cross(d0, UP);
+    side = length(side) < 1e-4 ? {1, 0, 0} : normalize(side);
+    lamina(P, wid, side, fit01(rand(seed + 7.7), -0.3, 0.3), 0.08, 0.18, ruffle, teeth * 0.5 + 1.5, serr, teeth,
+           veins, L, cols, v, "leaf", seed, c0, c1, lerp(c1, {0.85, 0.9, 0.6}, 0.35), dry, cdry);
 }
 
 int style = chi("../plant_style");
@@ -1060,120 +1220,295 @@ float LS = ch("../plant_leafsize");
 float bend = ch("../plant_bend");
 float spread = ch("../plant_spread");
 float la = radians(ch("../plant_leafangle"));
-int gens = chi("../plant_generations");
-float ruffle = ch("../plant_ruffle");
 float stem = ch("../plant_stem");
+float dryness = ch("../plant_dry");
+float serr = ch("../plant_serration");
+float veins = ch("../plant_veins");
+float ruffle = ch("../plant_ruffle");
+float petiole = ch("../plant_petiole");
 int segs = max(chi("../plant_segments"), 2);
 vector cb = chv("../plant_color_base"), ct = chv("../plant_color_tip"), cs = chv("../plant_color_stem");
+vector CDRY = {0.62, 0.52, 0.34};
 vector UP = {0, 1, 0};
+float golden = radians(137.508);
+int nin = npoints(0);
+for (int i = 0; i < nin; i++) removepoint(geoself(), i);
 
-for (int v = 0; v < V; v++) {
-    float seed = ch("../seed") * 101.3 + v * 17.17 + 11;
-    float vh = H * fit01(rand(seed + 0.5), 0.8, 1.15);
-    int N = max(1, int(N0 * fit01(rand(seed + 1.1), 0.75, 1.25)));
-    if (style == 0) {
-        for (int b = 0; b < N; b++) {
-            float k = seed + b * 3.7;
-            float az = rand(k + 0.1) * 2 * PI;
-            vector out = set(cos(az), 0, sin(az));
-            vector dir = normalize(UP + out * spread * fit01(rand(k + 0.3), 0.1, 1.0));
-            ribbon(out * spread * 0.08 * sqrt(rand(k + 0.2)), dir, normalize(cross(out, UP)),
-                   vh * fit01(rand(k + 0.4), 0.55, 1.1), W * fit01(rand(k + 0.5), 0.7, 1.25),
-                   bend * fit01(rand(k + 0.7), 0.4, 1.3), fit01(rand(k + 0.6), -0.6, 0.6), 0, 0, segs, 3, v, "blade",
-                   k, cb, ct);
+if (style == 2) {
+    // Shrub: the colonized skeleton, smoothed; radii by the pipe model; leaves on the twigs.
+    int nodes[];
+    int id[];
+    resize(id, nin);
+    for (int i = 0; i < nin; i++) {
+        id[i] = -1;
+        if (inpointgroup(0, "node", i)) {
+            id[i] = len(nodes);
+            append(nodes, i);
         }
-    } else if (style == 1) {
-        vector lean = set(rand(seed + 2.1) - 0.5, 0, rand(seed + 2.2) - 0.5) * 0.3;
-        vector sp[];
-        float sr[];
-        int ns = max(segs, 4);
-        for (int i = 0; i <= ns; i++) {
-            float f = float(i) / ns;
-            append(sp, (UP + lean * f) * vh * f);
-            append(sr, stem * lerp(1.0, 0.15, f));
+    }
+    int N = len(nodes);
+    float pitch = plant_pitch();
+    vector P[];
+    int par[], kids[], var[], child[];
+    resize(P, N); resize(par, N); resize(kids, N); resize(var, N); resize(child, N);
+    for (int k = 0; k < N; k++) {
+        var[k] = point(0, "variant", nodes[k]);
+        P[k] = point(0, "P", nodes[k]) - set(var[k] * pitch, 0, 0);
+        int pp = point(0, "parent", nodes[k]);
+        par[k] = pp >= 0 ? id[pp] : -1;
+        child[k] = -1;
+    }
+    for (int k = 0; k < N; k++) if (par[k] >= 0) { kids[par[k]]++; child[par[k]] = k; }
+    for (int pass = 0; pass < 3; pass++) {
+        vector acc[];
+        int cnt[];
+        resize(acc, N); resize(cnt, N);
+        for (int k = 0; k < N; k++) if (par[k] >= 0) {
+            acc[par[k]] += P[k]; cnt[par[k]]++;
+            acc[k] += P[par[k]]; cnt[k]++;
         }
-        if (vh > stem * 4) tube(sp, sr, 6, v, "stem", cs);
-        float golden = radians(137.508);
-        for (int i = 0; i < N; i++) {
-            float k = seed + i * 5.3;
-            float f = (i + 0.5) / N;
-            float h = 0.12 + 0.88 * f;
-            vector base = (UP + lean * h) * vh * h;
-            float az = i * golden + rand(seed) * 2 * PI;
-            vector out = set(cos(az), 0, sin(az));
-            float el = la * fit01(rand(k + 0.2), 0.85, 1.15) * lerp(1.0, 0.7, f);
-            vector dir = normalize(out * sin(el) + UP * cos(el));
-            float L = LS * lerp(1.0, 0.55, f) * fit01(rand(k + 0.3), 0.8, 1.15);
-            leaf(base, dir, normalize(cross(out, UP)), L, W * L / max(LS, 1e-4), bend, 0.25, segs, v, cb, ct);
+        for (int k = 0; k < N; k++)
+            if (kids[k] == 1 && par[k] >= 0) P[k] = lerp(P[k], acc[k] / cnt[k], 0.5);
+    }
+    float reach[];
+    int tips[];
+    resize(reach, N); resize(tips, N);
+    for (int k = N - 1; k >= 0; k--) {
+        if (kids[k] == 0) tips[k] = 1;
+        if (par[k] >= 0) {
+            reach[par[k]] = max(reach[par[k]], reach[k] + distance(P[k], P[par[k]]));
+            tips[par[k]] += tips[k];
         }
-    } else if (style == 2) {
-        vector sp[], sd[];
-        float sr[], sl[];
-        int sg[];
-        int roots = 1 + int(rand(seed + 0.9) * 2);
-        for (int i = 0; i < roots; i++) {
-            float k = seed + i * 2.9;
-            append(sp, set(rand(k) - 0.5, 0, rand(k + 0.3) - 0.5) * stem * 4);
-            append(sd, normalize(UP + set(rand(k + 0.5) - 0.5, 0, rand(k + 0.7) - 0.5) * 0.5));
-            append(sr, stem);
-            append(sg, 0);
-            append(sl, vh * 0.55);
+    }
+    float rtip = stem * 0.1;
+    float rad[];
+    resize(rad, N);
+    for (int k = 0; k < N; k++) rad[k] = min(rtip * pow(tips[k], 1 / 2.4), stem);
+    for (int k = 0; k < N; k++) {
+        if (par[k] >= 0 && kids[par[k]] == 1) continue;
+        // a branch: from its fork along single children to the next fork or tip
+        vector pts[];
+        float rr[];
+        if (par[k] >= 0) { append(pts, P[par[k]]); append(rr, rad[k]); }
+        int a = k;
+        while (a >= 0) {
+            append(pts, P[a]);
+            append(rr, rad[a]);
+            a = kids[a] == 1 ? child[a] : -1;
         }
-        int guard = 0;
-        while (len(sp) > 0 && guard < 400) {
-            guard++;
-            vector p = pop(sp);
-            vector d = pop(sd);
-            float r = pop(sr);
-            int g = pop(sg);
-            float L = pop(sl);
-            vector pts[];
-            float rads[];
-            append(pts, p);
-            append(rads, r);
-            int nseg = max(3, int(segs * L / max(vh, 1e-3) * 2));
-            float step = L / nseg;
-            for (int i = 1; i <= nseg; i++) {
-                float k = seed + guard * 13.1 + i * 0.77;
-                vector w = vector(rand(set(k, 1, 2))) - 0.5;
-                vector outward = set(p.x, 0, p.z);
-                if (length(outward) > 1e-5) outward = normalize(outward);
-                d = normalize(d + w * 0.6 * step / max(vh * 0.1, 1e-3) + outward * spread * 0.1 + UP * 0.08);
-                p += d * step;
-                float rr = r * lerp(1.0, 0.35, float(i) / nseg);
-                append(pts, p);
-                append(rads, rr);
-                if (g < gens && i < nseg && rand(k + 0.3) < 0.45) {
-                    vector ax = normalize(cross(d, vector(rand(set(k, 4, 5))) - 0.5));
-                    vector cd = normalize(qrotate(quaternion(radians(30 + 25 * rand(k + 0.6)), ax), d) + outward * spread * 0.5);
-                    append(sp, p);
-                    append(sd, cd);
-                    append(sr, rr * 0.75);
-                    append(sg, g + 1);
-                    append(sl, L * fit01(rand(k + 0.7), 0.45, 0.75));
+        if (len(pts) < 2) continue;
+        float seed = plant_seed(var[k]);
+        tube(pts, rr, rr[0] > stem * 0.3 ? 6 : 4, var[k], "stem", cs * 0.75, cs);
+    }
+    float vh_leaf = H * 0.3;
+    for (int k = 0; k < N; k++) {
+        if (par[k] < 0 || reach[k] > vh_leaf) continue;
+        float seed = plant_seed(var[k]);
+        vector d = normalize(P[k] - P[par[k]]);
+        vector x = abs(d.y) < 0.9 ? normalize(cross(d, UP)) : normalize(cross(d, {1, 0, 0}));
+        vector y = cross(d, x);
+        int nl = max(1, N0);
+        for (int j = 0; j < nl; j++) {
+            float kk = k * 1.37 + j * 0.71;
+            if (rand(kk + seed) > 0.85) continue;
+            float az = (k * 2 + j) * golden;
+            vector perp = x * cos(az) + y * sin(az);
+            vector dp = normalize(d * cos(la) + perp * sin(la) + UP * 0.25);
+            float L = LS * fit01(rand(kk + 0.3), 0.7, 1.2);
+            float young = 1 - smooth(0, vh_leaf, reach[k]);
+            vector c0 = lerp(cb, ct, young * 0.7) * fit01(rand(kk + 0.5), 0.85, 1.1);
+            herb_leaf(P[k], dp, L, W * L / max(LS, 1e-4), petiole, rad[k] * 0.5, bend, serr, veins, ruffle,
+                      segs, 5, var[k], seed + kk, c0, lerp(c0, ct, 0.4), cs, dryness * (rand(kk + 0.9) < 0.15), CDRY);
+        }
+    }
+} else {
+    for (int v = 0; v < V; v++) {
+        float seed = plant_seed(v);
+        float vh = H * fit01(rand(seed + 0.5), 0.8, 1.15);
+        int N = max(1, int(N0 * fit01(rand(seed + 1.1), 0.75, 1.25)));
+        if (style == 0) {
+            // Grass: tillers from a crown, the outer ones leaning out; each carries two to four
+            // blades in one plane, alternating sides, the oldest lowest and most spread.
+            float crown = vh * 0.05 * (0.4 + spread);
+            for (int b = 0; b < N; b++) {
+                float k = seed + b * 3.7;
+                float az = rand(k + 0.1) * 2 * PI;
+                vector out = set(cos(az), 0, sin(az));
+                float rr = sqrt(rand(k + 0.2));
+                vector base = out * crown * rr;
+                float lean = spread * (0.1 + 0.6 * rr) * fit01(rand(k + 0.3), 0.6, 1.3);
+                vector td = normalize(UP + out * lean);
+                float pa = rand(k + 0.9) * PI;
+                vector pn = set(cos(pa), 0, sin(pa));
+                int nb = 2 + int(rand(k + 1.7) * 3);
+                for (int j = 0; j < nb; j++) {
+                    float kk = k + j * 0.53;
+                    float age = 1 - float(j) / nb;
+                    float a = (0.12 + 0.3 * age) * fit01(rand(kk + 0.4), 0.7, 1.3) * spread * ((j % 2) * 2 - 1);
+                    vector d0 = normalize(qrotate(quaternion(a, pn), td));
+                    vector b0 = base + td * vh * 0.03 * j;
+                    float L = vh * fit01(rand(kk + 0.5), 0.6, 1.05) * lerp(0.75, 1.0, age);
+                    float dry = dryness > 0 ? dryness * fit01(rand(kk + 0.8), 0.05, 0.5) * lerp(0.4, 1.2, age) : 0;
+                    vector c1 = ct * fit01(rand(kk + 0.6), 0.85, 1.1);
+                    grass_blade(b0, d0, L, W * fit01(rand(kk + 0.7), 0.75, 1.2), bend * fit01(rand(kk + 0.9), 0.6, 1.4) * lerp(0.8, 1.3, age),
+                                fit01(rand(kk + 1.1), -0.8, 0.8), clamp(dry, 0, 0.9), segs, v, kk, cb, c1, CDRY);
                 }
             }
-            tube(pts, rads, 5, v, "stem", cs);
-            if (g >= gens - 1) {
-                for (int q = 0; q < N0; q++) {
-                    float k = seed + guard * 7.7 + q * 1.3;
-                    int at = 1 + int(rand(k) * (len(pts) - 1));
-                    vector dir = normalize(vector(rand(set(k, 0.2, 0.4))) - 0.5 + d * 0.3 + UP * 0.4);
-                    float L2 = LS * fit01(rand(k + 0.5), 0.7, 1.2);
-                    leaf(pts[at], dir, side_of(dir), L2, W * L2 / max(LS, 1e-4), bend, 0.2, 4, v, cb, ct);
+            // Seed heads: a culm taller than the leaves, nodding under its spikelets.
+            int heads = int(N * ch("../plant_heads") * 0.3 + rand(seed + 9.1) * ch("../plant_heads"));
+            for (int h = 0; h < heads; h++) {
+                float k = seed + h * 5.9 + 40;
+                float az = rand(k) * 2 * PI;
+                vector out = set(cos(az), 0, sin(az));
+                vector d0 = normalize(UP + out * spread * fit01(rand(k + 0.2), 0.05, 0.35));
+                float L = vh * fit01(rand(k + 0.3), 1.1, 1.5);
+                int n = max(segs, 6);
+                float w[], st[], rr[];
+                for (int i = 0; i < n; i++) { append(w, 0.3); append(st, 1.0); }
+                vector P[];
+                elastica(out * crown * 0.5 * rand(k + 0.4), d0, L, n, w, st, bend * 0.35, 1.5, P);
+                for (int i = 0; i <= n; i++) append(rr, W * 0.12 * lerp(1.0, 0.5, float(i) / n));
+                vector straw = lerp(cb, CDRY, 0.6 + 0.4 * dryness);
+                tube(P, rr, 4, v, "stem", lerp(cb, straw, 0.5), straw);
+                int ns = 14 + int(rand(k + 0.5) * 12);
+                float ls = vh * 0.028;
+                for (int s = 0; s < ns; s++) {
+                    float ks = k + s * 0.37;
+                    float f = fit01(rand(ks), 0.7, 1.0) * n;
+                    int i0 = min(int(f), n - 1);
+                    vector p = lerp(P[i0], P[i0 + 1], f - i0);
+                    vector t = normalize(P[i0 + 1] - P[i0]);
+                    vector r = normalize(vector(rand(set(ks, 1.1, 2.3))) - 0.5);
+                    vector sd = normalize(t + normalize(r - t * dot(r, t)) * fit01(rand(ks + 0.4), 0.3, 0.9));
+                    vector sp[];
+                    float sw[];
+                    append(sp, p); append(sp, p + sd * ls * 0.5); append(sp, p + sd * ls);
+                    append(sw, ls * 0.12); append(sw, ls * 0.38); append(sw, 0.0);
+                    lamina(sp, sw, normalize(cross(sd, r)), 0, 0.5, 0, 0, 0, 0, 0, 0, ls, 3, v, "seed", ks,
+                           lerp(straw, cb, 0.3), straw, straw, 0, CDRY);
                 }
             }
-        }
-    } else {
-        for (int b = 0; b < N; b++) {
-            float k = seed + b * 4.1;
-            float az = rand(k + 0.1) * 2 * PI;
-            vector out = set(cos(az), 0, sin(az));
-            vector dir = normalize(UP + out * spread * 0.4 * rand(k + 0.3));
-            vector side = qrotate(quaternion(rand(k + 0.8) * 2 * PI, dir), normalize(cross(out, UP)));
-            ribbon(out * spread * 0.05 * sqrt(rand(k + 0.2)), dir, side, vh * fit01(rand(k + 0.4), 0.6, 1.1),
-                   W * fit01(rand(k + 0.5), 0.7, 1.3), bend, fit01(rand(k + 0.6), -1, 1), ruffle, 1, segs, 4, v,
-                   "frond", k, cb, ct);
+        } else if (style == 1) {
+            // Leafy plant: a stem leaning a little toward the light; leaves at golden-angle
+            // nodes, packed near the ground (a rosette) and spreading up the stem.
+            vector lean = set(rand(seed + 2.1) - 0.5, 0, rand(seed + 2.2) - 0.5) * 0.35;
+            vector sp[];
+            float sr[];
+            int ns = max(segs, 6);
+            for (int i = 0; i <= ns; i++) {
+                float f = float(i) / ns;
+                append(sp, UP * vh * f + lean * vh * f * f);
+                append(sr, stem * lerp(1.0, 0.3, f));
+            }
+            if (vh > stem * 4) tube(sp, sr, 6, v, "stem", cs * 0.8, cs);
+            float phase = rand(seed) * 2 * PI;
+            for (int i = 0; i < N; i++) {
+                float k = seed + i * 5.3;
+                float f = (i + 0.5) / N;
+                float h = 0.03 + 0.92 * pow(f, 1.4);
+                vector node = UP * vh * h + lean * vh * h * h;
+                float age = 1 - f;
+                float az = i * golden + phase + (rand(k + 0.1) - 0.5) * 0.1;
+                vector out = set(cos(az), 0, sin(az));
+                float el = la * lerp(0.6, 1.3, age) * fit01(rand(k + 0.2), 0.9, 1.1);
+                vector dp = normalize(out * sin(el) + UP * cos(el));
+                float L = LS * lerp(0.45, 1.0, smooth(0.0, 0.7, age)) * fit01(rand(k + 0.3), 0.85, 1.15);
+                vector c0 = lerp(ct, cb, age) * fit01(rand(k + 0.4), 0.9, 1.08);
+                if (age > 0.75 && rand(k + 0.5) < 0.5) c0 = lerp(c0, {0.55, 0.5, 0.18}, 0.35 * (age - 0.75) * 4);
+                herb_leaf(node, dp, L, W * L / max(LS, 1e-4), petiole, stem * 0.45, bend * lerp(0.7, 1.3, age),
+                          serr, veins, ruffle, segs, 9, v, k, c0, lerp(c0, ct, 0.35), cs, dryness * age * age, CDRY);
+            }
+        } else {
+            // Seaweed: haptera grip the ground; stipes float up on their gas bladders and lean
+            // with the current; blades stream from the bladders, ruffled by excess margin growth.
+            float caz = rand(seed + 3.1) * 2 * PI;
+            vector cur = set(cos(caz), 0, sin(caz)) * ch("../plant_current");
+            float hh = W * 1.2;
+            int nh = 7 + int(rand(seed + 3.3) * 5);
+            for (int i = 0; i < nh; i++) {
+                float k = seed + i * 1.91;
+                float az = (i + rand(k)) / nh * 2 * PI;
+                vector out = set(cos(az), 0, sin(az));
+                float rh = W * fit01(rand(k + 0.2), 1.2, 2.4);
+                vector pts[];
+                float rr[];
+                for (int j = 0; j <= 6; j++) {
+                    float f = j / 6.0;
+                    append(pts, out * rh * sin(f * PI * 0.5) + UP * hh * (1 - f) * (1 - f) + set(0, 0.004, 0));
+                    append(rr, W * 0.13 * lerp(1.0, 0.45, f));
+                }
+                tube(pts, rr, 5, v, "holdfast", cs * 0.7, cs * 0.8);
+            }
+            float sway = bend;
+            for (int b = 0; b < N; b++) {
+                float k = seed + b * 4.1;
+                float az = rand(k + 0.1) * 2 * PI;
+                vector out = set(cos(az), 0, sin(az));
+                float Ls = vh * fit01(rand(k + 0.4), 0.6, 1.1);
+                int n = max(segs, 8);
+                float ds = Ls / n;
+                vector p = set(0, hh, 0) + out * W * 0.3 * rand(k + 0.2);
+                vector side = normalize(cross(out, UP));
+                vector pts[];
+                float rr[];
+                for (int i = 0; i <= n; i++) {
+                    float f = float(i) / n;
+                    append(pts, p);
+                    append(rr, W * 0.09 * lerp(1.0, 0.6, f));
+                    vector d = normalize(UP + out * spread * 0.3 * (1 - f) + cur * (0.4 + 0.8 * f)
+                                         + side * sway * 0.25 * sin(f * 2 * PI * 1.3 + k));
+                    p += d * ds;
+                }
+                tube(pts, rr, 5, v, "stem", cs * 0.8, cs);
+                // blades along the stipe, alternating sides, each on a bladder
+                float gap = vh * 0.1;
+                int nb = max(1, int(Ls / gap));
+                for (int j = 0; j <= nb; j++) {
+                    float kk = k + j * 0.83;
+                    float f = j == nb ? 1.0 : fit01((j + 0.3 + 0.4 * rand(kk)) / nb, 0.08, 0.97);
+                    int i0 = min(int(f * n), n - 1);
+                    vector q = lerp(pts[i0], pts[i0 + 1], f * n - i0);
+                    vector t = normalize(pts[i0 + 1] - pts[i0]);
+                    float sa = j * PI + (rand(kk + 0.1) - 0.5) * 1.8;
+                    vector x = normalize(cross(t, side));
+                    vector sv = normalize(side * cos(sa) + x * sin(sa));
+                    vector bd = normalize(sv * 0.8 + t * 0.6);
+                    vector start = q;
+                    float bl = W * 0.55 * ch("../plant_bladders");
+                    if (bl > 1e-4 && j < nb) {
+                        vector bp[];
+                        float br[];
+                        for (int i = 0; i <= 6; i++) {
+                            float g = i / 6.0;
+                            append(bp, q + bd * bl * g);
+                            append(br, bl * 0.38 * pow(max(sin(PI * g), 0.08), 0.7));
+                        }
+                        tube(bp, br, 8, v, "bladder", lerp(cs, ct, 0.6), lerp(cs, ct, 0.8));
+                        start = q + bd * bl;
+                    }
+                    // The blade is limp: within a few steps it turns into the flow (downstream, floating
+                    // up a little; straight up in still water) and sways across it.
+                    float Lb = vh * fit01(rand(kk + 0.4), 0.25, 0.42) * (j == nb ? 1.2 : 1.0);
+                    float rf = fit01(rand(kk + 0.7), 3, 5);
+                    int m = max(segs, int(rf * 7));
+                    vector flow = normalize(cur + UP * 0.35 + (vector(rand(set(kk, 0.3, 0.9))) - 0.5) * 0.3);
+                    vector d = normalize(bd * 0.8 + t * 0.2);
+                    vector bs = normalize(cross(d, sv));
+                    vector cp[];
+                    float wid[];
+                    vector c = start;
+                    for (int i = 0; i <= m; i++) {
+                        float g = float(i) / m;
+                        vector across = normalize(cross(d, bs));
+                        append(cp, c + across * sway * Lb * 0.06 * sin(g * 2 * PI * 1.2 + kk) * g);
+                        append(wid, W * smooth(0.0, 0.06, g) * pow(max(sin(PI * pow(g, 0.7)), 0), 0.7));
+                        d = normalize(lerp(d, flow, clamp(6.0 / m, 0, 1)));
+                        c += d * Lb / m;
+                    }
+                    lamina(cp, wid, bs, fit01(rand(kk + 0.6), -1.2, 1.2), 0, 0.05, ruffle, rf,
+                           0, 0, 0, Lb, 5, v, "frond", kk, cb, ct, ct, 0, CDRY);
+                }
+            }
         }
     }
 }
@@ -1341,8 +1676,14 @@ Coral:
     the growing tips.
 
 Plant:
-    Grass Tuft, Leafy Plant, Shrub, Seaweed. Polygons with UVs and `s@part` (`blade`, `leaf`,
-    `stem`, `frond`).
+    Grass Tuft: tillers from a crown, each with blades in one plane (distichous); every blade
+    arches under its own weight (an elastica: curvature = bending moment / stiffness), dries from
+    the tip; seed heads nod on culms taller than the leaves. Leafy Plant: leaves in a golden-angle
+    spiral up the stem, older and larger below, each on a stalk, with teeth fed by pinnate veins,
+    drooping under their weight. Shrub: branches grown by space colonization, thickened by the
+    pipe model, leaves on the twigs. Seaweed: a holdfast, buoyant stipes leaning with the
+    current, blades streaming from gas bladders with margins ruffled by extra growth. Polygons
+    with UVs and `s@part` (`blade`, `leaf`, `stem`, `seed`, `frond`, `bladder`, `holdfast`).
 
 Cover:
     Moss, Lichen, Snow, Sand: a layer raised over the input where it faces up (slope band),
@@ -1495,24 +1836,35 @@ def _coral():
 def _plant():
     f = hou.FolderParmTemplate("plant_folder", "Plant", folder_type=hou.folderType.Tabs)
     f.setConditional(hou.parmCondType.HideWhen, _hide_type(2))
+    leafy = "{ plant_style == 0 } { plant_style == 3 }"
     for t in _defaults([
         _style_menu("plant"),
-        _int("plant_count", "Count", 40, 1, 200,
-             help_text="Blades (grass), leaves (leafy plant), leaves per branch (shrub), fronds (seaweed)."),
+        _int("plant_count", "Count", 35, 1, 200,
+             help_text="Tillers (grass), leaves (leafy plant), leaves per twig node (shrub), stipes (seaweed)."),
         _float("plant_height", "Height", 0.5, 0.05, 3),
-        _float("plant_width", "Width", 0.015, 0.001, 0.3, help_text="Blade, leaf or frond width."),
-        _float("plant_leafsize", "Leaf Length", 0.22, 0.01, 1, hide="{ plant_style == 0 } { plant_style == 3 }"),
-        _float("plant_bend", "Bend", 0.9, 0, 3, help_text="Blades curve out, leaves droop, fronds sway."),
-        _float("plant_spread", "Spread", 0.5, 0, 2, hide="{ plant_style == 1 }"),
-        _float("plant_leafangle", "Leaf Angle", 55, 0, 120, hide="{ plant_style == 0 } { plant_style == 3 }",
-               help_text="Degrees from straight up."),
-        _int("plant_generations", "Branch Generations", 3, 0, 5, hide="{ plant_style != 2 }"),
-        _float("plant_stem", "Stem Thickness", 0.008, 0.001, 0.1, hide="{ plant_style == 0 } { plant_style == 3 }"),
-        _float("plant_ruffle", "Ruffle", 0.5, 0, 2, hide="{ plant_style != 3 }"),
-        _int("plant_segments", "Segments", 6, 2, 60),
-        _color("plant_color_base", "Base Color", (0.12, 0.25, 0.07)),
-        _color("plant_color_tip", "Tip Color", (0.45, 0.6, 0.2)),
-        _color("plant_color_stem", "Stem Color", (0.2, 0.3, 0.1), hide="{ plant_style == 0 } { plant_style == 3 }"),
+        _float("plant_width", "Width", 0.012, 0.001, 0.3, help_text="Blade, leaf or frond width."),
+        _float("plant_leafsize", "Leaf Length", 0.2, 0.01, 1, hide=leafy),
+        _float("plant_bend", "Droop", 1.2, 0, 4,
+               help_text="How far blades and leaves bend under their own weight (seaweed: how much it sways)."),
+        _float("plant_spread", "Spread", 0.6, 0, 2, hide="{ plant_style == 1 }"),
+        _float("plant_leafangle", "Leaf Angle", 50, 0, 120, hide=leafy, help_text="Degrees from straight up."),
+        _float("plant_stem", "Stem Thickness", 0.007, 0.001, 0.1, hide=leafy),
+        _float("plant_petiole", "Leaf Stalk", 0.35, 0, 1, hide=leafy, help_text="Petiole length over leaf length."),
+        _float("plant_serration", "Serration", 0, 0, 1, hide=leafy, help_text="Teeth along the leaf margin."),
+        _float("plant_veins", "Veins", 0, 0, 1, hide=leafy),
+        _float("plant_ruffle", "Ruffle", 0, 0, 2, hide="{ plant_style == 0 }",
+               help_text="Wavy margins (extra growth at the edge)."),
+        _float("plant_dry", "Dry Tips", 0.4, 0, 1, hide="{ plant_style == 3 }"),
+        _float("plant_heads", "Seed Heads", 0.3, 0, 1, hide="{ plant_style != 0 }"),
+        _int("plant_attractors", "Branch Density", 700, 50, 5000, hide="{ plant_style != 2 }",
+             help_text="Attractors filling the crown (space colonization)."),
+        _int("plant_iterations", "Growth Steps", 60, 5, 200, hide="{ plant_style != 2 }"),
+        _float("plant_current", "Current", 0.4, 0, 2, hide="{ plant_style != 3 }"),
+        _float("plant_bladders", "Gas Bladders", 1, 0, 3, hide="{ plant_style != 3 }"),
+        _int("plant_segments", "Segments", 10, 2, 60),
+        _color("plant_color_base", "Base Color", (0.16, 0.26, 0.08)),
+        _color("plant_color_tip", "Tip Color", (0.42, 0.55, 0.2)),
+        _color("plant_color_stem", "Stem Color", (0.2, 0.3, 0.1), hide="{ plant_style == 0 }"),
     ], "grass"):
         f.addParmTemplate(t)
     return f
@@ -1754,8 +2106,14 @@ for (int v = 0; v < max(chi("../variations"), 1); v++) addpoint(0, set(v * coral
 
 
 def _plant_net(sub):
-    plant = _wrangle(sub, "plant_make", "detail", PLANT_VEX)
-    return _normal(sub, "plant_normal", plant)
+    seeded = _wrangle(sub, "plant_seed", "detail", PLANT_SEED_VEX)
+    grown = _colonize(sub, "plant", seeded, 'if(ch("../plant_style") == 2, ch("../plant_iterations"), 1)')
+    plant = _wrangle(sub, "plant_make", "detail", PLANT_VEX, grown)
+    clean = sub.createNode("attribdelete", "plant_clean")
+    clean.parm("ptdel").set("target parent dir lead")
+    clean.parm("dtldel").set("sc_*")
+    clean.setInput(0, plant)
+    return _normal(sub, "plant_normal", clean)
 
 
 def _cover_net(sub, host):
