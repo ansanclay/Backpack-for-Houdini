@@ -63,6 +63,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - Plants: grass blades and leaves bend under their own weight (an elastica), leaves sit in a
     golden-angle spiral with teeth fed by pinnate veins, shrubs grow by space colonization and
     thicken by the pipe model, seaweed blades stream with the current from gas bladders
+  - Covers follow the place (rays for open sky and shelter, neighbours for hollows): moss colonies
+    keep to damp shade, lichen colonies spread over open rock and stop where they meet, snow
+    falls from the open sky and drifts in the lee, sand pools in hollows with wind ripples
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -436,6 +439,9 @@ MIT
     튜브 해면은 속이 빈 관이 옆에서 싹터 나옵니다
   - 식물: 풀잎과 잎은 제 무게로 휘고(탄성곡선), 잎은 황금각 나선으로 달리며 깃꼴 잎맥이 닿는 톱니를 갖고,
     관목은 공간 군집화로 자라 파이프 모델로 굵어지며, 해조류 잎은 공기주머니에서 나와 물살을 따라 흐릅니다
+  - 덮개는 장소를 따릅니다(광선으로 하늘이 트인 정도와 바람막이, 이웃으로 오목한 곳): 이끼 군락은 축축한
+    그늘에, 지의류 군락은 트인 바위에 퍼지다 서로 만나면 멈추고, 눈은 트인 하늘에서 내려 바람그늘에 쌓이며,
+    모래는 오목한 곳에 고이고 바람 물결을 만듭니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다

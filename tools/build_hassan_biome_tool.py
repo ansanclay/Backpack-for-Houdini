@@ -48,6 +48,11 @@ _PLANT = dict(plant_count=35, plant_height=0.5, plant_width=0.012, plant_leafsiz
               plant_bladders=1, plant_segments=10, plant_color_base=(0.16, 0.26, 0.08),
               plant_color_tip=(0.42, 0.55, 0.2), plant_color_stem=(0.2, 0.3, 0.1))
 
+_COVER = dict(cover_amount=0.7, cover_patchscale=3, cover_thickness=0.02, cover_lumps=0.5, cover_lumpscale=12,
+              cover_detail=0.02, cover_habitat=0.8, cover_wind=0.5, cover_winddir=0, cover_shelter=2,
+              cover_fuzz=1, cover_fuzzdensity=1500, cover_fuzzlength=0.008, cover_sporophytes=0.06,
+              cover_color1=(0.13, 0.25, 0.05), cover_color2=(0.35, 0.45, 0.1), slopemax=70)
+
 PRESETS = {
     "boulder": dict(_ROCK),
     "pebble": dict(_ROCK, rock_prop=(1, 0.45, 0.72), rock_propvar=0.25, rock_jitter=25, rock_facets=3, rock_weather=0.92,
@@ -82,19 +87,16 @@ PRESETS = {
     "seaweed": dict(_PLANT, plant_count=5, plant_height=1.2, plant_width=0.07, plant_bend=0.5, plant_spread=0.3,
                     plant_ruffle=0.6, plant_dry=0, plant_segments=24, plant_color_base=(0.17, 0.13, 0.04),
                     plant_color_tip=(0.38, 0.3, 0.09), plant_color_stem=(0.2, 0.15, 0.05)),
-    "moss": dict(cover_amount=0.7, cover_patchscale=1.5, cover_thickness=0.02, cover_lumps=0.8,
-                 cover_lumpscale=12, cover_detail=0.02, cover_fuzz=1, cover_fuzzdensity=1500,
-                 cover_fuzzlength=0.008, cover_color1=(0.13, 0.25, 0.05), cover_color2=(0.35, 0.45, 0.1),
-                 slopemax=70),
-    "lichen": dict(cover_amount=0.5, cover_patchscale=3, cover_thickness=0.002, cover_lumps=0.5,
-                   cover_lumpscale=20, cover_detail=0.015, cover_fuzz=0, cover_color1=(0.55, 0.6, 0.45),
-                   cover_color2=(0.75, 0.55, 0.25), slopemax=80),
-    "snow": dict(cover_amount=0.9, cover_patchscale=0.8, cover_thickness=0.05, cover_lumps=0.3, cover_lumpscale=3,
-                 cover_detail=0.03, cover_fuzz=0, cover_color1=(0.92, 0.94, 0.97), cover_color2=(0.82, 0.86, 0.92),
-                 slopemax=45),
-    "sand": dict(cover_amount=0.85, cover_patchscale=0.8, cover_thickness=0.03, cover_lumps=0.4, cover_lumpscale=4,
-                 cover_detail=0.03, cover_fuzz=0, cover_color1=(0.76, 0.68, 0.5), cover_color2=(0.68, 0.6, 0.42),
-                 slopemax=35),
+    "moss": dict(_COVER),
+    "lichen": dict(_COVER, cover_amount=0.45, cover_patchscale=8, cover_thickness=0.002, cover_lumps=0.5,
+                   cover_lumpscale=40, cover_detail=0.01, cover_fuzz=0, cover_habitat=0.7,
+                   cover_color1=(0.58, 0.62, 0.54), cover_color2=(0.68, 0.7, 0.42), slopemax=90),
+    "snow": dict(_COVER, cover_amount=0.9, cover_patchscale=0.8, cover_thickness=0.06, cover_lumps=0.3,
+                 cover_lumpscale=3, cover_detail=0.025, cover_fuzz=0, cover_wind=0.5,
+                 cover_color1=(0.93, 0.95, 0.98), cover_color2=(0.72, 0.78, 0.88), slopemax=50),
+    "sand": dict(_COVER, cover_amount=0.85, cover_patchscale=0.8, cover_thickness=0.04, cover_lumps=0.8,
+                 cover_lumpscale=8, cover_detail=0.015, cover_fuzz=0, cover_wind=0.6,
+                 cover_color1=(0.78, 0.7, 0.52), cover_color2=(0.6, 0.52, 0.38), slopemax=34),
 }
 
 # --------------------------------------------------------------------------- VEX
@@ -1543,8 +1545,86 @@ foreach (int pt; primpoints(0, @primnum)) mx = max(mx, point(0, "__cov", pt));
 if (mx <= 0.001) removeprim(0, @primnum, 1);
 '''
 
+COVER_ENV_VEX = r'''
+// What the place is like: how open the sky is (rays toward where light, or falling snow, comes
+// from; none under overhangs), whether it is a hollow (its neighbours' mean lies above it) and
+// whether something upwind shelters it. Rays test everything in the first input.
+vector up = normalize(chv("../up"));
+vector N = normalize(v@N);
+int style = chi("../cover_style");
+float az = radians(ch("../cover_winddir"));
+vector wind = set(cos(az), 0, sin(az));
+float reach = ch("../cover_shelter");
+float eps = ch("../cover_detail") * 0.5;
+float seed = ch("../seed") * 7.7;
+vector from = style == 2 ? normalize(up - wind * ch("../cover_wind") * 0.35) : up;
+float cone = style == 2 ? radians(50) : radians(85);
+int nr = 16;
+float open = 0;
+for (int i = 0; i < nr; i++) {
+    float u1 = rand(@ptnum * 0.37 + i * 1.13 + seed);
+    float u2 = rand(@ptnum * 0.71 + i * 2.17 + seed + 0.5);
+    vector d = sample_direction_cone(from, cone, set(u1, u2));
+    if (dot(d, N) <= 0) continue;
+    vector hp, huv;
+    if (intersect(1, @P + N * eps, d * reach, hp, huv) < 0) open += 1;
+}
+f@__sky = open / nr;
+float r = ch("../cover_detail") * 4;
+int near[] = pcfind(0, "P", @P, r, 24);
+vector avg = 0;
+int cnt = 0;
+foreach (int j; near) {
+    if (j == @ptnum) continue;
+    avg += point(0, "P", j);
+    cnt++;
+}
+f@__concave = cnt > 0 ? dot(avg / cnt - @P, N) / r : 0;
+float lee = 0;
+if (style >= 2 && ch("../cover_wind") > 0) {
+    for (int i = 0; i < 5; i++) {
+        float u1 = rand(@ptnum * 0.53 + i * 3.1 + seed);
+        float u2 = rand(@ptnum * 0.29 + i * 4.7 + seed + 0.5);
+        vector d = sample_direction_cone(normalize(up * 0.2 - wind), radians(20), set(u1, u2));
+        vector hp, huv;
+        if (intersect(1, @P + N * eps, d * reach, hp, huv) >= 0) lee += 0.2;
+    }
+}
+f@__lee = lee;
+'''
+
 COVER_SHAPE_VEX = FUNCS + r'''
-// The cover: how much (slope, mask, patches), then raised along N by style.
+// Colonies (moss, lichen) start at random times and spread at a speed set by how well they grow
+// here; each point belongs to whichever reaches it first (a Johnson-Mehl tessellation). Returns
+// the first arrival time; gap: to the second arrival (small on the line where two colonies met),
+// id: the colony's random id.
+float colonies(vector P; float scale; float speed; float lobes; float seed; export float gap; export float id) {
+    vector q = P * scale;
+    vector c0 = floor(q);
+    float t1 = 1e9, t2 = 1e9;
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            for (int z = -1; z <= 1; z++) {
+                vector c = c0 + set(x, y, z);
+                vector site = c + vector(rand(c + seed));
+                float d = distance(q, site);
+                d *= 1 + lobes * 0.6 * (noise(q * 3 + site * 7.1) - 0.5);
+                float born = rand(c + seed + 3.3);
+                float t = born + d / max(speed, 1e-3);
+                if (t < t1) {
+                    t2 = t1;
+                    t1 = t;
+                    id = rand(c + seed + 5.5);
+                } else if (t < t2) {
+                    t2 = t;
+                }
+            }
+        }
+    }
+    gap = t2 - t1;
+    return t1;
+}
+
 float m = 1;
 string mask = chs("../mask");
 if (mask != "" && haspointattrib(1, mask)) {
@@ -1556,35 +1636,133 @@ if (mask != "" && haspointattrib(1, mask)) {
 }
 float seed = ch("../seed") * 101.3;
 float cov = ch("../cover_amount");
-float n = fbm(@P * ch("../cover_patchscale") + seed, 4, 2.0, 0.5) * 0.5 + 0.5;
-float patch = cov >= 0.999 ? 1 : smooth(1 - cov - 0.08, 1 - cov + 0.08, n);
-float a = where(v@N, m) * patch;
-
 int style = chi("../cover_style");
 float thick = ch("../cover_thickness");
 float lumps = ch("../cover_lumps");
 float lsc = ch("../cover_lumpscale");
-float h;
+float psc = ch("../cover_patchscale");
+float habitat = ch("../cover_habitat");
+vector up = normalize(chv("../up"));
+vector N = normalize(v@N);
+float az = radians(ch("../cover_winddir"));
+vector wind = set(cos(az), 0, sin(az));
+float a0 = where(N, m);
+float sky = f@__sky, conc = f@__concave, lee = f@__lee;
+float upf = clamp(dot(N, up), 0, 1);
+vector c1 = chv("../cover_color1"), c2 = chv("../cover_color2");
+float h = 0, a = 0;
+vector col = c1;
+f@__ground = dot(@P, up);
+f@__fill = f@__ground;
+f@__a0 = a0;
+// 0 on the open edge of the covered part (evened out below, so depth tapers off toward it).
+int he = pointhedge(0, @ptnum), edge = 0;
+while (he != -1) {
+    if (hedge_equivcount(0, he) == 1) {
+        edge = 1;
+        break;
+    }
+    he = pointhedgenext(0, he);
+}
+f@__inner = 1 - edge;
 if (style == 0) {
+    // Moss: where it stays damp (shade, hollows, ledges that hold water), in cushions that
+    // rise steeply from their edge; drier where exposed.
+    float damp = clamp(0.55 * (1 - sky) + 0.35 * smooth(-0.05, 0.3, conc) + 0.25 * upf, 0, 1);
+    float suit = a0 * lerp(1.0, damp, habitat);
+    float gap, id;
+    float t = colonies(@P, psc, 0.25 + suit, lumps, seed, gap, id);
+    float grown = clamp((cov * 2.2 - t) * 3, 0, 1) * smooth(0.05, 0.25, suit);
+    float shoots = noise(@P * lsc * 6 + seed);
+    a = grown;
+    h = thick * pow(grown, 0.45) * (0.6 + 0.4 * suit) * (0.85 + 0.3 * shoots);
+    col = lerp(c1, c2, clamp(0.25 + 0.5 * shoots * grown + 0.25 * (id - 0.5), 0, 1));
+    col = lerp(col, {0.42, 0.38, 0.2}, 0.55 * sky * (1 - damp));
+} else if (style == 1) {
+    // Lichen: on exposed, dry surfaces; colonies spread out and stop where they meet (a dark
+    // line between them), grow at a pale rim, crack into areolae inside, and some die back in
+    // the middle into rings.
+    float dry = clamp(sky * 1.15 - 0.1 - 0.5 * smooth(0.05, 0.3, conc), 0, 1);
+    float suit = a0 * lerp(1.0, dry, habitat);
+    float gap, id;
+    float t = colonies(@P, psc, 0.25 + suit, lumps, seed, gap, id);
+    float age = cov * 2.2 - t;
+    float grown = smooth(0.0, 0.03, age) * smooth(0.05, 0.2, suit);
+    if (id < 0.2) grown *= 1 - smooth(0.55, 0.7, age);
+    a = grown;
+    float rim = 1 - smooth(0.0, 0.08, age);
+    float border = 1 - smooth(0.0, 0.035, gap);
     float f1, f2;
     vector p1, p2;
     int s = 3;
-    vnoise(@P * lsc + seed, {0.8, 0.8, 0.8}, s, f1, f2, p1, p2);
-    float cushion = 1 - smooth(0.0, 0.6, f1);
-    h = thick * pow(a, 0.6) * lerp(1.0, 0.4 + 0.9 * cushion, lumps) * (0.85 + 0.3 * noise(@P * lsc * 4));
-} else if (style == 1) {
-    h = thick * smooth(0.05, 0.3, a) * (1 + lumps * (noise(@P * lsc * 3 + seed) - 0.5));
+    vnoise(@P * lsc + seed, {0.9, 0.9, 0.9}, s, f1, f2, p1, p2);
+    float crack = (1 - smooth(0.0, 0.07, f2 - f1)) * smooth(0.1, 0.4, age);
+    h = thick * grown * (0.7 + 0.5 * rim - 0.6 * crack) * (border > 0.3 ? 0.6 : 1.0);
+    vector species = id < 0.5 ? c1 : (id < 0.93 ? c2 : {0.72, 0.48, 0.22});
+    col = species * (1 + 0.25 * rim) * (1 - 0.45 * crack);
+    col = lerp(col, {0.08, 0.08, 0.07}, border * 0.85 * grown);
 } else if (style == 2) {
-    h = thick * smooth(0.0, 0.6, a) * (1 + lumps * 0.6 * (noise(@P * lsc + seed) - 0.5));
+    // Snow: falls from the open sky (none under overhangs), slides off slopes steeper than the
+    // slope band (its angle of repose), is scoured from windward faces and drifts in the lee.
+    // The depth is evened out below (it fills hollows and rounds off edges).
+    vector nh = N - up * dot(N, up);
+    float w = ch("../cover_wind");
+    float d0 = thick * a0 * smooth(0.05, 0.6, sky) * clamp(1 + w * (0.8 * dot(nh, wind) + 0.8 * lee), 0.1, 3);
+    d0 *= 1 + lumps * 0.5 * fbm(@P * lsc + seed, 3, 2.0, 0.5);
+    float melt = 0.5 + 0.5 * fbm(@P * psc + seed, 3, 2.0, 0.5) + 0.3 * (sky - 0.5);
+    d0 *= smooth(1 - cov - 0.15, 1 - cov + 0.15, melt);
+    f@__fill = f@__ground + d0;
+    a = smooth(0.0, thick * 0.05, d0);
 } else {
-    h = thick * smooth(0.0, 0.5, a) * (1 + lumps * 0.25 * sin(dot(@P, {1, 0, 0.3}) * lsc * 6 + noise(@P * lsc) * 4));
+    // Sand: settles in hollows and in the lee of obstacles, below its angle of repose (the
+    // slope band); evened out below so it pools.
+    float w = ch("../cover_wind");
+    float d0 = thick * a0 * clamp(0.35 + 1.5 * smooth(-0.02, 0.25, conc) + w * lee, 0, 2.5);
+    d0 *= smooth(1 - cov - 0.1, 1 - cov + 0.1, 0.5 + 0.5 * fbm(@P * psc + seed, 3, 2.0, 0.5));
+    f@__fill = f@__ground + d0;
+    a = smooth(0.0, thick * 0.05, d0);
 }
-@P += v@N * (h + thick * 0.02 * (a > 0));
 f@cover = a;
-
-vector col = lerp(chv("../cover_color1"), chv("../cover_color2"), smooth(0.3, 0.7, noise(@P * lsc * 0.3 + seed + 7)));
-if (style == 0) col *= lerp(0.6, 1.0, smooth(0.0, max(thick, 1e-5), h));
+f@__h = h;
 v@Cd = col;
+'''
+
+COVER_FINISH_VEX = FUNCS + r'''
+// Raises the cover. Snow and sand take the evened-out depth; sand gets wind ripples across the
+// wind (a gentle stoss side, a steep lee, sinuous crests that fork) on its flat parts, with the
+// darker heavy grains in the troughs.
+int style = chi("../cover_style");
+float thick = ch("../cover_thickness");
+float lumps = ch("../cover_lumps");
+float lsc = max(ch("../cover_lumpscale"), 1e-3);
+float seed = ch("../seed") * 101.3;
+vector up = normalize(chv("../up"));
+vector N = normalize(v@N);
+float az = radians(ch("../cover_winddir"));
+vector wind = set(cos(az), 0, sin(az));
+vector c1 = chv("../cover_color1"), c2 = chv("../cover_color2");
+float h = f@__h;
+if (style >= 2) {
+    // Evening out also spreads depth onto steep faces below a ledge: the slope band (its angle
+    // of repose, evened out too, so the edge of the cover is smooth) applies again, no more than
+    // three times the thickness; it is raised between the normal and straight up, as it settles.
+    float dh = min(max(f@__fill - f@__ground, 0), thick * 3) * smooth(0.05, 0.6, f@__a0) * smooth(0.0, 0.8, f@__inner);
+    h = dh * max(dot(N, up), 0.25);
+    f@cover = smooth(0.0, thick * 0.04, dh);
+    N = normalize(N + up);
+    if (style == 2) {
+        v@Cd = lerp(c1, c2, clamp(0.7 * (1 - f@__sky) + 0.5 * smooth(0.0, 0.3, f@__concave), 0, 1));
+    } else {
+        float flat = smooth(cos(radians(18)), cos(radians(8)), dot(N, up));
+        float ph = dot(@P, wind) * lsc + fbm(@P * lsc * 0.12 + seed, 3, 2.0, 0.5) * 2.5;
+        float x = ph - floor(ph);
+        float prof = x < 0.72 ? smooth(0.0, 0.72, x) : 1 - smooth(0.72, 1.0, x);
+        float on = flat * smooth(thick * 0.1, thick * 0.5, dh);
+        h += lumps * (prof - 0.5) / lsc / 12 * on;
+        v@Cd = lerp(c2, c1, lerp(0.6, prof, on)) * (0.95 + 0.1 * noise(@P * lsc * 8 + seed));
+    }
+}
+@P += N * (h + thick * 0.02 * (f@cover > 0));
 '''
 
 COVER_TRIM_VEX = r'''
@@ -1595,23 +1773,44 @@ else s@part = "cover";
 '''
 
 FUZZ_VEX = r'''
-// Moss fuzz: a short, leaning strand (polyline with a width) per point.
+// Moss: a short leafy shoot per point (a polyline with a width), or now and then a sporophyte,
+// a red-brown stalk (seta) with a capsule at its tip.
 float k = @ptnum * 1.37 + ch("../seed") * 3.1;
-float len = ch("../cover_fuzzlength") * fit01(rand(k), 0.5, 1.3);
-vector d = normalize(normalize(v@N) + (vector(rand(set(k, 0.7, 0.2))) - 0.5) * 0.8);
+float base = ch("../cover_fuzzlength");
+int spore = rand(k + 9.1) < ch("../cover_sporophytes");
+float len = base * fit01(rand(k), 0.5, 1.3) * (spore ? fit01(rand(k + 2.3), 3, 5) : 1);
+vector d = normalize(normalize(v@N) + (vector(rand(set(k, 0.7, 0.2))) - 0.5) * (spore ? 0.35 : 0.8));
 vector bow = (vector(rand(set(k, 1.1, 0.5))) - 0.5) * len * 0.2;
 vector col = v@Cd;
-int a = addpoint(0, @P);
-int b = addpoint(0, @P + d * len * 0.5 + bow);
-int c = addpoint(0, @P + d * len);
-float w = len * 0.12;
-setpointattrib(0, "width", a, w);
-setpointattrib(0, "width", b, w * 0.7);
-setpointattrib(0, "width", c, w * 0.25);
-setpointattrib(0, "Cd", a, col * 0.8);
-setpointattrib(0, "Cd", b, col * 1.1);
-setpointattrib(0, "Cd", c, col * 1.35);
-int pr = addprim(0, "polyline", a, b, c);
+float w = base * 0.12;
+int pr;
+if (spore) {
+    vector seta = {0.42, 0.17, 0.08}, capsule = {0.33, 0.27, 0.1};
+    int a = addpoint(0, @P);
+    int b = addpoint(0, @P + d * len * 0.5 + bow);
+    int c = addpoint(0, @P + d * len * 0.88 + bow * 1.4);
+    int e = addpoint(0, @P + d * len + bow * 1.6);
+    setpointattrib(0, "width", a, w * 0.45);
+    setpointattrib(0, "width", b, w * 0.4);
+    setpointattrib(0, "width", c, w * 1.9);
+    setpointattrib(0, "width", e, w * 0.8);
+    setpointattrib(0, "Cd", a, seta);
+    setpointattrib(0, "Cd", b, seta * 1.1);
+    setpointattrib(0, "Cd", c, capsule);
+    setpointattrib(0, "Cd", e, capsule * 0.8);
+    pr = addprim(0, "polyline", a, b, c, e);
+} else {
+    int a = addpoint(0, @P);
+    int b = addpoint(0, @P + d * len * 0.5 + bow);
+    int c = addpoint(0, @P + d * len);
+    setpointattrib(0, "width", a, w);
+    setpointattrib(0, "width", b, w * 0.7);
+    setpointattrib(0, "width", c, w * 0.25);
+    setpointattrib(0, "Cd", a, col * 0.8);
+    setpointattrib(0, "Cd", b, col * 1.1);
+    setpointattrib(0, "Cd", c, col * 1.35);
+    pr = addprim(0, "polyline", a, b, c);
+}
 setprimattrib(0, "part", pr, "fuzz");
 removepoint(0, @ptnum);
 '''
@@ -1686,9 +1885,16 @@ Plant:
     with UVs and `s@part` (`blade`, `leaf`, `stem`, `seed`, `frond`, `bladder`, `holdfast`).
 
 Cover:
-    Moss, Lichen, Snow, Sand: a layer raised over the input where it faces up (slope band),
-    in patches (__Coverage__). Needs the first input. Its sizes are in scene units; __Mesh Detail__
-    is the edge length the covered part is remeshed to. Moss can add fuzz (curves with `width`).
+    A layer raised over the input where it faces up (slope band), placed by what the place is
+    like: rays find how open the sky is (nothing under overhangs), neighbours tell hollows, rays
+    upwind find shelter. Moss grows in colonies where it stays damp (shade, hollows, ledges), as
+    cushions with shoots and spore capsules (fuzz). Lichen colonies spread over open, dry rock and
+    stop where they meet (a dark line between them), with pale growing rims, cracked middles and
+    rings where the middle died. Snow falls from the open sky, slides off slopes steeper than the
+    slope band (its angle of repose), is scoured from windward faces and drifts in the lee; sand
+    settles in hollows and the lee and carries wind ripples. Both are evened out along the
+    surface, so they fill hollows and round off edges. Needs the first input. Sizes are in scene
+    units; __Mesh Detail__ is the edge length the covered part is remeshed to.
 
 == Building a biome ==
 
@@ -1875,11 +2081,23 @@ def _cover():
     f.setConditional(hou.parmCondType.HideWhen, _hide_type(3))
     for t in _defaults([
         _style_menu("cover"),
-        _float("cover_amount", "Coverage", 0.7, 0, 1),
-        _float("cover_patchscale", "Patch Scale", 1.5, 0.05, 10, help_text="Frequency of the patches."),
+        _float("cover_amount", "Coverage", 0.7, 0, 1,
+               help_text="How far colonies have spread (moss, lichen), how much has not melted or blown off."),
+        _float("cover_patchscale", "Patch Scale", 3, 0.05, 30,
+               help_text="Colonies (moss, lichen) or patches (snow, sand) per unit."),
         _float("cover_thickness", "Thickness", 0.02, 0, 0.3, help_text="In scene units."),
-        _float("cover_lumps", "Lumps", 0.8, 0, 1),
-        _float("cover_lumpscale", "Lump Scale", 12, 0.5, 50),
+        _float("cover_lumps", "Lumps", 0.5, 0, 1,
+               help_text="Cushions (moss), lobed margins (lichen), drifts (snow), ripple height (sand)."),
+        _float("cover_lumpscale", "Lump Scale", 12, 0.5, 300,
+               help_text="Shoots (moss), cracks (lichen), drifts (snow), ripples (sand) per unit."),
+        _float("cover_habitat", "Habitat", 0.8, 0, 1, hide="{ cover_style == 2 } { cover_style == 3 }",
+               help_text="How strictly it keeps to its place: moss to damp shade and hollows, lichen to "
+                         "open, dry surfaces."),
+        _float("cover_wind", "Wind", 0.5, 0, 2, hide="{ cover_style == 0 } { cover_style == 1 }"),
+        _float("cover_winddir", "Wind Direction", 0, 0, 360, hide="{ cover_style == 0 } { cover_style == 1 }",
+               help_text="Degrees around the up axis, from +X toward +Z."),
+        _float("cover_shelter", "Shelter Distance", 2, 0.05, 20,
+               help_text="How far it looks for overhangs and obstacles (scene units)."),
         _float("cover_detail", "Mesh Detail", 0.02, 0.002, 0.2,
                help_text="Edge length the covered part is remeshed to (scene units; smaller = slower)."),
         _p(hou.ToggleParmTemplate, "cover_fuzz", "Fuzz", default_value=True, help="Short strands (curves) on top."),
@@ -1887,6 +2105,8 @@ def _cover():
            disable_when="{ cover_fuzz == 0 }", help="Strands per square unit."),
         _p(hou.FloatParmTemplate, "cover_fuzzlength", "Fuzz Length", 1, default_value=(0.008,), min=0, max=0.1,
            disable_when="{ cover_fuzz == 0 }"),
+        _float("cover_sporophytes", "Spore Capsules", 0.06, 0, 0.5, hide="{ cover_style != 0 }",
+               help_text="Share of the strands that are stalks with a capsule."),
         _color("cover_color1", "Color 1", (0.13, 0.25, 0.05)),
         _color("cover_color2", "Color 2", (0.35, 0.45, 0.1)),
     ], "moss"):
@@ -2116,15 +2336,22 @@ def _plant_net(sub):
     return _normal(sub, "plant_normal", clean)
 
 
-def _cover_net(sub, host):
-    pre = _wrangle(sub, "cover_pre", "point", COVER_PRE_VEX, host)
+def _cover_net(sub, grow, host):
+    pre = _wrangle(sub, "cover_pre", "point", COVER_PRE_VEX, grow)
     keep = _wrangle(sub, "cover_keep", "primitive", COVER_KEEP_VEX, pre)
     remesh = sub.createNode("remesh::2.0", "cover_remesh")
     remesh.parm("targetsize").setExpression('ch("../cover_detail")')
     remesh.setInput(0, keep)
     normal = _normal(sub, "cover_normal", remesh)
-    shape = _wrangle(sub, "cover_shape", "point", COVER_SHAPE_VEX, normal, keep)
-    trim = _wrangle(sub, "cover_trim", "primitive", COVER_TRIM_VEX, shape)
+    env = _wrangle(sub, "cover_place", "point", COVER_ENV_VEX, normal, host)
+    shape = _wrangle(sub, "cover_shape", "point", COVER_SHAPE_VEX, env, keep)
+    # Snow and sand: the depth evened out along the surface (fills hollows, rounds off edges).
+    fill = sub.createNode("attribblur", "cover_settle")
+    fill.parm("attributes").set("__fill __a0 __inner")
+    fill.parm("iterations").setExpression('if(ch("../cover_style") == 2, 16, if(ch("../cover_style") == 3, 24, 1))')
+    fill.setInput(0, shape)
+    raised = _wrangle(sub, "cover_raise", "point", COVER_FINISH_VEX, fill)
+    trim = _wrangle(sub, "cover_trim", "primitive", COVER_TRIM_VEX, raised)
     normal2 = _normal(sub, "cover_normal2", trim)
     clean = sub.createNode("attribdelete", "cover_clean")
     clean.parm("ptdel").set("__*")
@@ -2191,7 +2418,7 @@ def build() -> str:
     unpacked.setInput(0, _unpack(sub, "unpack", tag))
     pieces = _switch(sub, "pack", 'ch("../pack")', [unpacked, tag])
 
-    cover = _wrangle(sub, "cover_tag", "primitive", TAG_VEX, _cover_net(sub, grow))
+    cover = _wrangle(sub, "cover_tag", "primitive", TAG_VEX, _cover_net(sub, grow, host))
     made = _switch(sub, "made", 'ch("../type") == 3', [pieces, cover])
     merge = sub.createNode("merge", "with_input")
     merge.setInput(0, surface_in)
