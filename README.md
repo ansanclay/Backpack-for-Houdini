@@ -46,6 +46,14 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   mask per layer (`f@grass`, `f@rocks`, …) from slope, height, noise and a painted attribute, layers
   higher in the list first (Exclusive), the strongest in `s@biome`. **Connect Plants** feeds the
   surface to each layer's plant Point Instancer and makes its Hassan Scatter scatter by the layer
+- **Hassan Biome Tool** SOP (`otls/hassan_biome_tool.hda`, `hython tools/build_hassan_biome_tool.py`):
+  makes natural pieces on a surface — **Type** rock (boulder, pebble, slab, layered), coral
+  (branching, brain, fan, tube), plant (grass, leafy, shrub, seaweed) or cover (moss, lichen, snow,
+  sand: a shell grown over the surface); each **Style** loads a preset. Pieces come packed and tagged
+  `s@biome_kind` / `s@biome_style` / `s@biome_tool`, so chained Biome Tools build a structure:
+  **Grow On** (`ground`, `rock`, …) picks what the next one grows on and **Avoid** keeps it out of
+  rocks and corals. The second input takes your own points (`N`, `orient`, `pscale`, `variant`);
+  with nothing connected it shows every variation in a row
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -405,6 +413,13 @@ MIT
   페인트한 속성으로 레이어마다 0..1 포인트 마스크(`f@grass`, `f@rocks` 등)를 만들고(목록 위 레이어가 먼저
   자리를 차지: Exclusive), 가장 강한 레이어를 `s@biome`에 씁니다. **Connect Plants**는 레이어마다 지정한 식물
   Point Instancer의 Hassan Scatter가 이 표면을 받아 그 레이어 마스크로 스캐터하게 연결합니다
+- **Hassan Biome Tool** SOP(`otls/hassan_biome_tool.hda`, `hython tools/build_hassan_biome_tool.py`):
+  표면 위에 자연물을 만듭니다 — **Type** 돌(boulder, pebble, slab, layered), 산호(branching, brain, fan,
+  tube), 식물(grass, leafy, shrub, seaweed), 덮개(moss, lichen, snow, sand: 표면을 덮는 껍질). **Style**을
+  고르면 프리셋이 들어갑니다. 결과는 패킹되어 `s@biome_kind` / `s@biome_style` / `s@biome_tool`이 붙으므로
+  Biome Tool을 이어 붙여 구조를 만듭니다: **Grow On**(`ground`, `rock` 등)으로 다음 노드가 자랄 곳을 고르고
+  **Avoid**로 돌·산호 안에는 생기지 않게 합니다. 두 번째 입력은 직접 준 포인트(`N`, `orient`, `pscale`,
+  `variant`)이고, 아무것도 연결하지 않으면 모든 베리에이션을 한 줄로 보여 줍니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
