@@ -54,6 +54,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   **Grow On** (`ground`, `rock`, …) picks what the next one grows on and **Avoid** keeps it out of
   rocks and corals. The second input takes your own points (`N`, `orient`, `pscale`, `variant`);
   with nothing connected it shows every variation in a row
+  - Rocks: a jointed block (fracture planes a little off square) weathered round from its corners,
+    with sharp fresh breaks, cleavage steps, strata worn back unevenly (differential erosion) and
+    honeycomb hollows (tafoni) in the soft layers
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -420,6 +423,8 @@ MIT
   Biome Tool을 이어 붙여 구조를 만듭니다: **Grow On**(`ground`, `rock` 등)으로 다음 노드가 자랄 곳을 고르고
   **Avoid**로 돌·산호 안에는 생기지 않게 합니다. 두 번째 입력은 직접 준 포인트(`N`, `orient`, `pscale`,
   `variant`)이고, 아무것도 연결하지 않으면 모든 베리에이션을 한 줄로 보여 줍니다
+  - 돌: 절리면(조금씩 비뚤어진 파쇄면)으로 갈라진 블록이 모서리부터 둥글게 풍화(구상 풍화)되고, 날카로운
+    새 파단면, 벽개 계단, 고르지 않게 깎인 지층(차별 침식), 무른 층의 벌집 구멍(타포니)이 생깁니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다

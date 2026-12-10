@@ -27,19 +27,26 @@ KINDS = (("*", "Everything"), ("ground", "Ground (not made by a Biome Tool)"), (
 
 # Parameter values a style sets when it is picked; the first style of each
 # type is also what the parameters start at.
+# Every rock style sets all the rock parameters, so nothing is left over from another style.
+_ROCK = dict(rock_prop=(1, 0.72, 0.88), rock_propvar=0.2, rock_jitter=18, rock_facets=4, rock_weather=0.5,
+             rock_cornerwear=0.5,
+             rock_breaks=3, rock_breakdepth=0.3, rock_undulation=0.04, rock_undscale=1.8, rock_spall=0.35,
+             rock_steps=0, rock_stepdepth=0.2, rock_strata=0, rock_stratadepth=0.1, rock_stratatilt=8,
+             rock_cavities=0, rock_cavityscale=4, rock_rough=0.004, rock_roughscale=40, rock_detail=0.009,
+             rock_color=(0.46, 0.44, 0.41), rock_colorvar=0.12, rock_speckle=0.6, rock_stain=0.4, rock_veins=0)
+
 PRESETS = {
-    "boulder": dict(rock_detail=18, rock_prop=(1, 0.75, 0.9), rock_propvar=0.25, rock_lumps=0.12, rock_chips=14,
-                    rock_chipdepth=0.5, rock_bevel=0.15, rock_rough=0.07, rock_noisescale=3.5, rock_strata=0,
-                    rock_stratadepth=0.03, rock_stratatilt=10, rock_color=(0.4, 0.38, 0.35), rock_colorvar=0.15),
-    "pebble": dict(rock_detail=14, rock_prop=(1, 0.5, 0.75), rock_propvar=0.2, rock_lumps=0.08, rock_chips=3,
-                   rock_chipdepth=0.2, rock_bevel=1.0, rock_rough=0.015, rock_noisescale=2, rock_strata=0,
-                   rock_color=(0.5, 0.48, 0.45), rock_colorvar=0.2),
-    "slab": dict(rock_detail=18, rock_prop=(1.2, 0.3, 0.9), rock_propvar=0.2, rock_lumps=0.08, rock_chips=9,
-                 rock_chipdepth=0.4, rock_bevel=0.12, rock_rough=0.04, rock_noisescale=3, rock_strata=4,
-                 rock_stratadepth=0.02, rock_stratatilt=5, rock_color=(0.36, 0.36, 0.36), rock_colorvar=0.12),
-    "layered": dict(rock_detail=24, rock_prop=(1.15, 0.85, 0.95), rock_propvar=0.2, rock_lumps=0.08, rock_chips=12,
-                    rock_chipdepth=0.45, rock_bevel=0.12, rock_rough=0.04, rock_noisescale=3, rock_strata=7,
-                    rock_stratadepth=0.04, rock_stratatilt=12, rock_color=(0.55, 0.45, 0.36), rock_colorvar=0.15),
+    "boulder": dict(_ROCK),
+    "pebble": dict(_ROCK, rock_prop=(1, 0.45, 0.72), rock_propvar=0.25, rock_jitter=25, rock_facets=3, rock_weather=0.92,
+                   rock_cornerwear=0.8, rock_breaks=0, rock_undulation=0.015, rock_spall=0, rock_rough=0.0015,
+                   rock_color=(0.42, 0.4, 0.37), rock_colorvar=0.45, rock_speckle=0.15, rock_stain=0.1, rock_veins=0.5),
+    "slab": dict(_ROCK, rock_prop=(1.3, 0.24, 0.95), rock_jitter=12, rock_facets=2, rock_weather=0.12, rock_cornerwear=0.3,
+                 rock_breaks=4, rock_breakdepth=0.35, rock_undulation=0.012, rock_spall=0, rock_steps=3,
+                 rock_stepdepth=0.22, rock_strata=8, rock_stratadepth=0.04, rock_stratatilt=1, rock_rough=0.003,
+                 rock_color=(0.3, 0.31, 0.33), rock_colorvar=0.1, rock_speckle=0, rock_stain=0.3, rock_veins=0.08),
+    "layered": dict(_ROCK, rock_prop=(1.1, 0.85, 0.95), rock_jitter=8, rock_facets=2, rock_weather=0.3, rock_breaks=2,
+                    rock_breakdepth=0.25, rock_undulation=0.02, rock_spall=0, rock_strata=9, rock_stratadepth=0.07,
+                    rock_stratatilt=4, rock_cavities=0.3, rock_cavityscale=2.8, rock_color=(0.62, 0.46, 0.33), rock_speckle=0.05, rock_stain=0.5),
     "branching": dict(coral_height=1, coral_thickness=0.05, coral_taper=0.55, coral_generations=3,
                       coral_split=3.5, coral_angle=35, coral_wiggle=0.3, coral_upward=0.5, coral_detail=0.008,
                       coral_polyps=0.4, coral_polypscale=60, coral_color_base=(0.55, 0.42, 0.33),
@@ -202,59 +209,264 @@ VARIANTS_VEX = r'''
 for (int i = 0; i < max(chi("../variations"), 1); i++) addpoint(0, {0, 0, 0});
 '''
 
-ROCK_VEX = FUNCS + r'''
-// Rock: an ellipsoid, chipped by soft flat cuts, layered, roughened.
-int v = @ptnum / max(npoints(1), 1);
-i@variant = v;
-float seed = ch("../seed") * 101.3 + v * 17.17;
-vector dir = normalize(@P);
-vector prop = chv("../rock_prop");
-vector s = prop * (1 + ch("../rock_propvar") * (vector(rand(set(seed, 0.37, 0.71))) * 2 - 1));
-vector p = dir * s;
-p += dir * ch("../rock_lumps") * fbm(dir * 1.3 + seed, 3, 2.0, 0.5);
-
-int chips = chi("../rock_chips");
-float depth = ch("../rock_chipdepth");
-float bevel = max(ch("../rock_bevel"), 0.001) * 0.08;
-for (int c = 0; c < chips; c++) {
-    vector d = normalize(sample_direction_uniform(set(rand(seed + c * 3.17 + 0.5), rand(seed + c * 5.31 + 0.9))));
-    float off = length(s * d) * (1 - depth * fit01(rand(seed + c * 7.7 + 0.3), 0.25, 1.0));
-    float h = dot(p, d) - off;
-    float x = h / bevel;
-    p -= d * (x > 20 ? h : bevel * log(1 + exp(x)));
+ROCK_SDF = FUNCS + r'''
+float smax(float a; float b; float k) {
+    if (k <= 1e-6) return max(a, b);
+    float h = max(k - abs(a - b), 0) / k;
+    return max(a, b) + h * h * k * 0.25;
+}
+float rock_seed(int v) { return ch("../seed") * 101.3 + v * 17.17; }
+// Half the block's width, height and depth.
+vector rock_half(int v) {
+    float seed = rock_seed(v);
+    vector s = chv("../rock_prop") * (1 + ch("../rock_propvar") * (vector(rand(set(seed, 0.37, 0.71))) * 2 - 1));
+    return max(s, 0.05) * 0.5;
+}
+// The box a variation's field is worked out in: tilted joints reach past the half extents.
+vector rock_bound(int v) {
+    vector h = rock_half(v);
+    return h * 1.08 + tan(radians(ch("../rock_jitter"))) * 0.6 * (h.x + h.y + h.z) + 0.03;
+}
+// Variations are built side by side, this far apart along X.
+float rock_pitch() {
+    vector p = chv("../rock_prop");
+    return 3.5 * max(p.x, max(p.y, p.z)) + 0.5;
+}
+// Weathering radius: corners and edges of the joint block round off by this much.
+float rock_round(vector q; int v) {
+    vector h = rock_half(v);
+    float hmin = min(h.x, min(h.y, h.z));
+    float w = ch("../rock_weather") * hmin * (0.75 + 0.5 * noise(q * 2.3 / max(h.x, h.z) + rock_seed(v)));
+    w *= lerp(0.7, 1.25, smooth(-h.y, h.y, q.y));   // the exposed top weathers more than the base
+    return clamp(w, 0, hmin * 0.75);   // more would turn the shrunk block inside out
+}
+// The jointed block (six fracture planes a little off square, and more joints across its corners),
+// weathered round: the distance to the block shrunk by r, minus r. A power below 2 wears corners
+// more than edges (spheroidal weathering).
+float rock_joints(vector q; int v) {
+    float seed = rock_seed(v);
+    vector h = rock_half(v);
+    float jit = tan(radians(ch("../rock_jitter")));
+    float r = rock_round(q, v);
+    float pw = 2 - 0.8 * ch("../rock_cornerwear");
+    float o = 0, inner = -1e9;
+    for (int i = 0; i < 6; i++) {
+        int ax = i / 2;
+        vector n = set(ax == 0, ax == 1, ax == 2) * ((i % 2) ? -1 : 1);
+        float j = i == 3 ? jit * 0.25 : jit;   // it rests on its base, which stays flatter
+        n = normalize(n + (vector(rand(set(seed + i * 1.7, 0.3, 0.9))) - 0.5) * 2 * j);
+        float pl = dot(q, n) - h[ax] * fit01(rand(seed + i * 2.3), 0.9, 1.05) + r;
+        o += pow(max(pl, 0), pw);
+        inner = max(inner, pl);
+    }
+    for (int i = 0; i < chi("../rock_facets"); i++) {
+        float k = seed + i * 4.13 + 50;
+        vector n = sample_direction_uniform(set(rand(k + 0.5), rand(k + 0.9)));
+        n.y = max(n.y, -0.3);
+        n = normalize(n);
+        float support = abs(n.x) * h.x + abs(n.y) * h.y + abs(n.z) * h.z;
+        float pl = dot(q, n) - support * fit01(rand(k + 0.3), 0.72, 0.92) + r;
+        o += pow(max(pl, 0), pw);
+        inner = max(inner, pl);
+    }
+    return pow(o, 1 / pw) + min(inner, 0) - r;
 }
 
-int strata = chi("../rock_strata");
-f@strata = 0;
-if (strata > 0) {
+// The bedding coordinate: layers of uneven thickness are whole numbers apart. soft: 0 hard .. 1 soft.
+float rock_layer(vector q; int v; export float soft) {
+    float seed = rock_seed(v);
+    vector h = rock_half(v);
+    float hmax = max(h.x, max(h.y, h.z));
+    int n = chi("../rock_strata");
     float tilt = radians(ch("../rock_stratatilt")) * rand(seed + 9.1);
     float az = rand(seed + 9.7) * 2 * PI;
     vector a = set(sin(tilt) * cos(az), cos(tilt), sin(tilt) * sin(az));
-    float t = dot(p, a) * strata * 0.5 + fbm(p * 2 + seed, 2, 2.0, 0.5) * 0.25;
-    float f = t - floor(t);
-    vector out = p - a * dot(p, a);
-    if (length(out) > 1e-5) out = normalize(out);
-    // Each layer sits back by its own amount, with a groove where it starts.
-    float recess = 0.6 * rand(seed + floor(t) * 1.37) + (1 - smooth(0.0, 0.25, f));
-    p -= out * ch("../rock_stratadepth") * recess;
-    f@strata = f;
+    float y = dot(q, a) / (2 * h.y) + 0.5 + 0.03 * fbm(q * 1.7 / hmax + seed + 5, 2, 2.0, 0.5);
+    float total = 0;
+    for (int i = 0; i < n; i++) total += fit01(rand(seed + i * 1.37 + 0.2), 0.3, 1.7);
+    float acc = 0, t = n;
+    for (int i = 0; i < n; i++) {
+        float w = fit01(rand(seed + i * 1.37 + 0.2), 0.3, 1.7) / total;
+        if (y < acc + w || i == n - 1) {
+            t = i + clamp((y - acc) / w, 0, 0.999);
+            break;
+        }
+        acc += w;
+    }
+    soft = rand(seed + floor(t) * 1.37 + 0.5);
+    return t;
 }
 
-float freq = ch("../rock_noisescale");
-float n = fbm(p * freq + seed * 0.37, 5, 2.07, 0.5);
-float r = ridged(p * freq * 0.7 + seed * 0.53, 4);
-p += dir * ch("../rock_rough") * (n * 0.7 + (r - 0.5) * 0.6);
-f@cavity = clamp(0.5 + n * 0.8, 0, 1);
+// The rock as a signed distance, in its own frame (base down). fresh: 1 on fresh breaks,
+// 0 on weathered faces; layer: the bedding coordinate (layers are whole numbers apart).
+float rock_sdf(vector q; int v; export float fresh; export float layer) {
+    float seed = rock_seed(v);
+    vector h = rock_half(v);
+    float hmin = min(h.x, min(h.y, h.z)), hmax = max(h.x, max(h.y, h.z));
+    float d = rock_joints(q, v);
+    // Joint faces are never flat: a slow undulation.
+    d += ch("../rock_undulation") * hmax * fbm(q * ch("../rock_undscale") / hmax + seed, 3, 2.0, 0.5);
 
-p = qrotate(quaternion(rand(seed + 4.4) * 2 * PI, {0, 1, 0}), p);
-@P = p * 0.5;
+    // Fresh breaks: later fractures with sharp edges, which have not weathered yet.
+    float best = -1e9;
+    float r = rock_round(q, v);
+    for (int c = 0; c < chi("../rock_breaks"); c++) {
+        float k = seed + c * 3.17;
+        vector n = sample_direction_uniform(set(rand(k + 0.5), rand(k + 0.9)));
+        n.y = max(n.y, -0.2);
+        n = normalize(n);
+        float support = abs(n.x) * max(h.x - r, 0) + abs(n.y) * max(h.y - r, 0) + abs(n.z) * max(h.z - r, 0) + r;
+        float pl = dot(q, n) - support * (1 - ch("../rock_breakdepth") * fit01(rand(k + 0.3), 0.25, 1.0));
+        pl += 0.004 * hmax * fbm(q * 9 / hmax + k, 2, 2.0, 0.5);   // conchoidal ripple
+        best = max(best, pl);
+    }
+    fresh = smooth(-0.01 * hmax, 0.01 * hmax, best - d);
+    d = smax(d, best, 0.015 * hmin);
 
-vector base = chv("../rock_color");
+    // Cleavage steps: the top splits along the layers, broken off along straight lines.
+    for (int s = 0; s < chi("../rock_steps"); s++) {
+        float k = seed + s * 5.1;
+        float a = rand(k) * 2 * PI;
+        float across = q.x * cos(a) + q.z * sin(a) - (rand(k + 0.4) - 0.5) * max(h.x, h.z);
+        float level = h.y - ch("../rock_stepdepth") * h.y * (s + 1) * fit01(rand(k + 0.7), 0.6, 1.3);
+        float cut = min(q.y - level, across + 0.003 * hmax * noise(q * 20 / hmax + k));
+        if (cut > d) fresh = max(fresh, smooth(-0.005 * hmax, 0.005 * hmax, cut - d));
+        d = max(d, cut);
+    }
+
+    // Strata: soft layers wear back further than hard ones (more in some places than others), and
+    // some bedding planes open into grooves.
+    layer = 0;
+    if (chi("../rock_strata") > 0) {
+        float soft;
+        layer = rock_layer(q, v, soft);
+        float fr = layer - floor(layer);
+        float along = noise(set(q.x, 0, q.z) * 3 / hmax + floor(layer) * 7.1 + seed);
+        float notch = (1 - smooth(0.0, 0.15, fr) * (1 - smooth(0.85, 1.0, fr))) * (rand(seed + floor(layer) * 2.9) < 0.35);
+        d += ch("../rock_stratadepth") * hmin * (0.9 * soft * soft * lerp(0.3, 1.4, along) + 0.15 * notch) * (1 - fresh);
+    }
+
+    // Cavities (tafoni): pits weathered into the sides, side by side like a honeycomb.
+    float cav = ch("../rock_cavities");
+    if (cav > 0) {
+        float fc = ch("../rock_cavityscale") / hmax;
+        float f1, f2;
+        vector p1, p2;
+        int sd = 3;
+        vnoise(q * fc + seed, {0.9, 0.9, 0.9}, sd, f1, f2, p1, p2);
+        vector c = (p1 - seed) / fc;
+        float soft = 1;
+        if (chi("../rock_strata") > 0) rock_layer(c, v, soft);
+        if (rand(p1 * 1.37) < cav * soft * 1.5) {
+            // A hollow wider than tall, centred inside the face so its rim overhangs.
+            float rc = fit01(rand(p1 * 2.11), 0.45, 0.7) / fc;
+            float dc = rock_joints(c, v);
+            vector out = normalize(c / h);
+            vector dq = q - c;
+            if (dc > -rc * 0.7 && dc < 0 && abs(out.y) < 0.75)
+                d = smax(d, rc - length(set(dq.x, dq.y * 1.5, dq.z)), rc * 0.35);
+        }
+    }
+
+    // Spalling: thin weathered sheets that have flaked off, leaving sharp steps.
+    float sp = ch("../rock_spall");
+    if (sp > 0) {
+        float m = fbm(q * 2.5 / hmax + seed + 9, 3, 2.0, 0.5);
+        d += 0.035 * hmin * smooth(0.55 - sp * 0.7, 0.58 - sp * 0.7, m) * (1 - fresh);
+    }
+    // Never past the box the field is worked out in (that would leave a hole).
+    vector e = abs(q) - (rock_bound(v) - ch("../rock_detail") * 2);
+    return max(d, length(max(e, 0)) + min(max(e.x, max(e.y, e.z)), 0));
+}
+'''
+
+ROCK_PROXY_VEX = ROCK_SDF + r'''
+// One point per variation: the box its distance field is worked out in.
+float pitch = rock_pitch();
+for (int v = 0; v < max(chi("../variations"), 1); v++) {
+    int pt = addpoint(0, set(v * pitch, 0, 0));
+    setpointattrib(0, "scale", pt, rock_bound(v) * 2);
+}
+'''
+
+ROCK_VOLUME_VEX = ROCK_SDF + r'''
+float pitch = rock_pitch();
+int v = int(floor(@P.x / pitch + 0.5));
+float fresh, layer;
+if (v < 0 || v >= max(chi("../variations"), 1)) @surface = 1;
+else @surface = rock_sdf(@P - set(v * pitch, 0, 0), v, fresh, layer);
+'''
+
+ROCK_FINISH_VEX = ROCK_SDF + r'''
+// Grain, veins and colour, read off the rock's own shape; then its turn about Y.
+float pitch = rock_pitch();
+int v = clamp(int(floor(@P.x / pitch + 0.5)), 0, max(chi("../variations"), 1) - 1);
+i@variant = v;
+vector cell = set(v * pitch, 0, 0);
+vector q = @P - cell;
+float seed = rock_seed(v);
+vector h = rock_half(v);
+float hmax = max(h.x, max(h.y, h.z));
+float fresh, layer, f2, l2;
+rock_sdf(q, v, fresh, layer);
+
+// Convexity: the mean distance on a small sphere around the point (> 0 on edges, < 0 in hollows).
+float rr = 0.04 * hmax, conv = 0;
+vector dirs[] = array({1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1});
+foreach (vector dd; dirs) conv += rock_sdf(q + dd * rr, v, f2, l2);
+conv /= 6 * rr;
+
+// Quartz veins: thin sheets through the rock, harder, so they stand a little proud.
+float vein = 0;
+float vn = ch("../rock_veins");
+for (int k = 0; k < 3; k++) {
+    float kk = seed + k * 9.1;
+    if (rand(kk) >= vn) continue;
+    vector vd = normalize(vector(rand(set(kk, 1.3, 2.7))) - 0.5);
+    float off = (rand(kk + 3.3) - 0.5) * hmax * 0.8;
+    float w = hmax * fit01(rand(kk + 4.4), 0.008, 0.03);
+    float dv = abs(dot(q, vd) - off + 0.03 * hmax * noise(q * 6 / hmax + kk));
+    vein = max(vein, 1 - smooth(w * 0.6, w, dv));
+}
+
+// Grain: fine roughness, crisper on fresh breaks.
+float gs = ch("../rock_roughscale") / hmax;
+float g = fbm(q * gs + seed, 4, 2.1, 0.55) * 0.6 + (ridged(q * gs * 0.5 + seed + 3, 3) - 0.5) * 0.8;
+@P += v@N * (ch("../rock_rough") * hmax * g * lerp(1.0, 0.6, fresh) + 0.004 * hmax * vein);
+
+// Colour: minerals, bedding, iron stain on old faces, clean fresh breaks, dark hollows, damp base.
+vector col = chv("../rock_color");
 float cv = ch("../rock_colorvar");
-vector col = base * (1 + cv * 1.5 * fbm(@P * 4 + seed, 3, 2.0, 0.5));
-col *= lerp(0.65, 1.1, f@cavity) * lerp(0.9, 1.0, smooth(0.0, 0.3, f@strata + (strata == 0)));
-col *= 1 + cv * 0.5 * (vector(rand(set(seed, 1.3, 2.9))) - 0.5);
+col *= 1 + cv * (vector(rand(set(seed, 1.3, 2.9))) - 0.5) * 1.2;
+col *= 1 + cv * 0.8 * fbm(q * 3 / hmax + seed, 3, 2.0, 0.5);
+float sp = ch("../rock_speckle");
+if (sp > 0) {
+    float f1, ff2;
+    vector p1, p2;
+    int sd = 7;
+    vnoise(q * 30 / hmax + seed, {0.9, 0.9, 0.9}, sd, f1, ff2, p1, p2);
+    float r = rand(p1);
+    vector m = r < 0.16 ? {0.07, 0.07, 0.07} : (r < 0.42 ? {0.85, 0.83, 0.79} : (r < 0.5 ? {0.7, 0.52, 0.45} : col));
+    col = lerp(col, m, sp * smooth(0.0, 0.12, ff2 - f1));
+}
+if (chi("../rock_strata") > 0) {
+    col *= lerp(0.8, 1.18, rand(seed + floor(layer) * 1.37 + 0.2));
+    col *= 1 + 0.05 * sin(layer * 2 * PI * 7 + 4 * fbm(q * 2 / hmax + seed, 2, 2.0, 0.5));
+}
+float stain = ch("../rock_stain");
+float streak = smooth(0.55, 0.8, noise(set(q.x * 14, q.y * 1.2, q.z * 14) / hmax + seed));
+float patch = smooth(0.45, 0.7, noise(q * 2.5 / hmax + seed + 2));
+col = lerp(col, col * {1.05, 0.78, 0.55}, stain * (1 - fresh) * max(streak * 0.7, patch * 0.6));
+col *= lerp({0.88, 0.86, 0.82}, {1.12, 1.12, 1.1}, fresh);
+col = lerp(col, {0.86, 0.85, 0.82}, vein);
+col *= lerp(0.6, 1.1, smooth(-0.12, 0.12, conv));
+col *= lerp(0.72, 1.0, smooth(0.0, 0.2, (q.y + h.y) / (2 * h.y)));
 v@Cd = clamp(col, 0, 1);
+f@fresh = fresh;
+f@convexity = clamp(conv * 4 + 0.5, 0, 1);
+f@layer = layer;
+
+@P = cell + qrotate(quaternion(rand(seed + 4.4) * 2 * PI, {0, 1, 0}), @P - cell);
 '''
 
 SEAT_VEX = r'''
@@ -837,7 +1049,12 @@ copies of them:
 == Types ==
 
 Rock:
-    Boulder, Pebble, Slab, Layered. An ellipsoid with soft flat chips, strata and noise.
+    Boulder (granite), Pebble, Slab (slate), Layered (sandstone). Each is a block cut by joint planes
+    a little off square, then weathered: edges and corners wear round (corners faster), later
+    fresh breaks stay sharp and clean, soft strata wear back between hard ones, the sides pit into
+    honeycomb cavities, thin sheets flake off. Colour comes from the same shape: mineral grains,
+    iron stain on old faces, light fresh breaks, dark hollows, a damp base. `f@fresh`,
+    `f@convexity` and `f@layer` are kept for shading.
 
 Coral:
     Branching (staghorn), Brain (meandering grooves), Sea Fan, Tube. Branches are joined as one
@@ -915,21 +1132,36 @@ def _rock():
     f.setConditional(hou.parmCondType.HideWhen, _hide_type(0))
     for t in _defaults([
         _style_menu("rock"),
-        _int("rock_detail", "Mesh Detail", 18, 4, 40, help_text="Subdivisions of the starting sphere."),
-        _p(hou.FloatParmTemplate, "rock_prop", "Proportions", 3, default_value=(1, 0.75, 0.9),
-           help="Width, height, depth."),
-        _float("rock_propvar", "Proportion Variation", 0.25, 0, 1),
-        _float("rock_lumps", "Lumps", 0.12, 0, 0.5),
-        _int("rock_chips", "Chips", 14, 0, 30, help_text="Flat cuts."),
-        _float("rock_chipdepth", "Chip Depth", 0.5, 0, 1),
-        _float("rock_bevel", "Chip Softness", 0.15, 0, 1),
-        _float("rock_rough", "Roughness", 0.07, 0, 0.3),
-        _float("rock_noisescale", "Roughness Scale", 3.5, 0.1, 10),
-        _int("rock_strata", "Strata", 0, 0, 30, help_text="Layers (0 = none)."),
-        _float("rock_stratadepth", "Strata Depth", 0.03, 0, 0.2),
-        _float("rock_stratatilt", "Strata Tilt", 10, 0, 90),
-        _color("rock_color", "Color", (0.4, 0.38, 0.35)),
-        _float("rock_colorvar", "Color Variation", 0.15, 0, 1),
+        _p(hou.FloatParmTemplate, "rock_prop", "Proportions", 3, default_value=(1, 0.72, 0.88),
+           help="Width, height, depth of the jointed block it breaks from."),
+        _float("rock_propvar", "Proportion Variation", 0.2, 0, 1),
+        _float("rock_jitter", "Joint Angle Jitter", 18, 0, 45, help_text="How far its faces are off square."),
+        _int("rock_facets", "Corner Joints", 4, 0, 12, help_text="More joint planes, across the block's corners."),
+        _float("rock_weather", "Weathering", 0.5, 0, 1,
+               help_text="How far the block's edges and corners have worn round (1 = a pebble)."),
+        _float("rock_cornerwear", "Corner Wear", 0.5, 0, 1, help_text="Corners wear faster than edges."),
+        _int("rock_breaks", "Fresh Breaks", 3, 0, 12, help_text="Later fractures with sharp edges."),
+        _float("rock_breakdepth", "Break Depth", 0.3, 0, 0.6),
+        _float("rock_undulation", "Face Undulation", 0.04, 0, 0.15),
+        _float("rock_undscale", "Undulation Scale", 1.8, 0.5, 10),
+        _float("rock_spall", "Spalling", 0.35, 0, 1, help_text="Thin sheets flaked off the surface."),
+        _int("rock_steps", "Cleavage Steps", 0, 0, 8, help_text="Layers broken off the top along straight lines."),
+        _float("rock_stepdepth", "Step Depth", 0.2, 0, 0.5, hide="{ rock_steps == 0 }"),
+        _int("rock_strata", "Strata", 0, 0, 30, help_text="Bedding layers (0 = none)."),
+        _float("rock_stratadepth", "Differential Erosion", 0.1, 0, 0.4, hide="{ rock_strata == 0 }",
+               help_text="How far the soft layers wear back."),
+        _float("rock_stratatilt", "Strata Tilt", 8, 0, 60, hide="{ rock_strata == 0 }"),
+        _float("rock_cavities", "Cavities", 0, 0, 1, help_text="Honeycomb pits (tafoni) in the sides."),
+        _float("rock_cavityscale", "Cavity Scale", 4, 1, 12, hide="{ rock_cavities == 0 }"),
+        _float("rock_rough", "Grain Roughness", 0.004, 0, 0.03),
+        _float("rock_roughscale", "Grain Scale", 40, 5, 150),
+        _float("rock_detail", "Mesh Detail", 0.009, 0.003, 0.05,
+               help_text="Voxel size for a rock of size 1 (smaller = finer, slower)."),
+        _color("rock_color", "Color", (0.46, 0.44, 0.41)),
+        _float("rock_colorvar", "Color Variation", 0.12, 0, 1),
+        _float("rock_speckle", "Mineral Speckle", 0.6, 0, 1, help_text="Grains of dark and light minerals (granite)."),
+        _float("rock_stain", "Weathering Stain", 0.4, 0, 1, help_text="Iron streaks on the old faces."),
+        _float("rock_veins", "Quartz Veins", 0, 0, 1),
     ], "boulder"):
         f.addParmTemplate(t)
     return f
@@ -1115,15 +1347,26 @@ def _scatter(sub, name, node, attrib):
     return s
 
 
-def _rock_net(sub, variants):
-    sphere = sub.createNode("sphere", "rock_sphere")
-    sphere.parm("type").set("poly")
-    sphere.parm("freq").setExpression('ch("../rock_detail")')
-    copy = sub.createNode("copytopoints::2.0", "rock_copies")
-    copy.setInput(0, sphere)
-    copy.setInput(1, variants)
-    shape = _wrangle(sub, "rock_shape", "point", ROCK_VEX, copy, sphere)
-    seat = _wrangle(sub, "rock_seat", "detail", SEAT_VEX, shape)
+def _rock_net(sub):
+    """Rocks: a distance field per variation (side by side in one VDB), meshed, then grain and colour."""
+    centres = _wrangle(sub, "rock_cells", "detail", ROCK_PROXY_VEX)
+    box = sub.createNode("box", "rock_cell_box")
+    cells = sub.createNode("copytopoints::2.0", "rock_cell_boxes")
+    cells.setInput(0, box)
+    cells.setInput(1, centres)
+    vdb = sub.createNode("vdbfrompolygons", "rock_field")
+    vdb.setInput(0, cells)
+    vdb.parm("voxelsize").setExpression('ch("../rock_detail")')
+    vdb.parm("fillinterior").set(1)
+    field = sub.createNode("volumewrangle", "rock_sdf")
+    field.parm("snippet").set(ROCK_VOLUME_VEX.strip() + "\n")
+    field.setInput(0, vdb)
+    mesh = sub.createNode("convertvdb", "rock_mesh")
+    mesh.parm("conversion").set("poly")
+    mesh.parm("adaptivity").set(0)
+    mesh.setInput(0, field)
+    finish = _wrangle(sub, "rock_finish", "point", ROCK_FINISH_VEX, _normal(sub, "rock_mesh_normal", mesh))
+    seat = _wrangle(sub, "rock_seat", "detail", SEAT_VEX, finish)
     normal = _normal(sub, "rock_normal", seat, point=False)
     uv = sub.createNode("uvunwrap", "rock_uv")
     uv.setInput(0, normal)
@@ -1244,7 +1487,7 @@ def build() -> str:
 
     variants = _wrangle(sub, "variants", "detail", VARIANTS_VEX)
     specimens = _switch(sub, "specimen", 'clamp(ch("../type"), 0, 2)',
-                        [_rock_net(sub, variants), _coral_net(sub, variants), _plant_net(sub)])
+                        [_rock_net(sub), _coral_net(sub, variants), _plant_net(sub)])
     prims = _wrangle(sub, "variant_prims", "primitive", SPECIMEN_PRIMS_VEX, specimens)
     copy = sub.createNode("copytopoints::2.0", "copy")
     copy.setInput(0, prims)
