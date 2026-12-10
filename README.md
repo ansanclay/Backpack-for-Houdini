@@ -66,6 +66,19 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - Covers follow the place (rays for open sky and shelter, neighbours for hollows): moss colonies
     keep to damp shade, lichen colonies spread over open rock and stop where they meet, snow
     falls from the open sky and drifts in the lee, sand pools in hollows with wind ripples
+- **Hassan Tree SOPs** for SideFX Labs trees (`otls/hassan_tree_*.hda`, `hython tools/build_hassan_tree.py`):
+  - **Tree Skeleton** turns a Labs tree's Curve Output into a KineFX skeleton: a chain of joints
+    along each branch (**Joint Spacing**), each branch's first joint parented to the joint it grows
+    from, `transform` carried down the branch without twist; **Limit Levels** gives only the
+    thicker branches joints
+  - **Tree Deform** moves the Labs mesh with that skeleton once its joints move (Rig Pose, a Rig
+    Wrangle, Secondary Motion, Vellum): every point follows the joints of its own branch, leaves
+    and packed pieces stay rigid, a branch follows the wood where it grows out (so joints never
+    open), joints moved without their `transform` turn to aim down the branch again
+  - **Tree Growth** grows the tree with **Growth** 0..1: shoots lengthen from pointed tips, a
+    branch sprouts once its parent's tip has passed its bud (**Bud Delay**), thin shoots grow
+    slower (**Apical Dominance**), wood thickens by the pipe model, leaves unfold last; its second
+    output is the grown skeleton, for Tree Deform (wind on a growing tree)
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -442,6 +455,18 @@ MIT
   - 덮개는 장소를 따릅니다(광선으로 하늘이 트인 정도와 바람막이, 이웃으로 오목한 곳): 이끼 군락은 축축한
     그늘에, 지의류 군락은 트인 바위에 퍼지다 서로 만나면 멈추고, 눈은 트인 하늘에서 내려 바람그늘에 쌓이며,
     모래는 오목한 곳에 고이고 바람 물결을 만듭니다
+- **Hassan Tree SOP**들: SideFX Labs 나무용(`otls/hassan_tree_*.hda`, `hython tools/build_hassan_tree.py`)
+  - **Tree Skeleton**은 Labs 나무의 Curve Output을 KineFX 스켈레톤으로 만듭니다: 가지마다 관절 사슬
+    (**Joint Spacing**), 각 가지의 첫 관절은 그 가지가 돋아난 관절의 자식, `transform`은 비틀림 없이
+    가지를 따라 이어집니다. **Limit Levels**로 굵은 가지에만 관절을 둘 수 있습니다
+  - **Tree Deform**은 관절이 움직인 스켈레톤(Rig Pose, Rig Wrangle, Secondary Motion, Vellum)으로 Labs
+    메시를 움직입니다: 각 점은 자기 가지의 관절만 따르고, 잎과 패킹된 조각은 형태를 유지하며, 가지는
+    돋아난 자리의 줄기를 따라가므로 접합부가 벌어지지 않습니다. `transform` 없이 옮겨진 관절은 가지
+    방향으로 다시 맞춰집니다
+  - **Tree Growth**는 **Growth** 0..1로 나무를 키웁니다: 새순은 뾰족한 끝에서 자라고, 가지는 부모의 끝이
+    눈을 지나간 뒤 돋으며(**Bud Delay**), 가는 순은 더 느리게 자라고(**Apical Dominance**), 줄기는
+    파이프 모델로 굵어지며, 잎은 마지막에 펴집니다. 두 번째 출력은 자란 스켈레톤으로, Tree Deform에
+    넣어 자라는 나무에 바람을 줄 수 있습니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
