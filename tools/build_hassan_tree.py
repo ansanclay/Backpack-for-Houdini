@@ -6,6 +6,7 @@
     otls/hassan_tree_wind.hda      "Hassan Tree Wind"     (hassan::tree_wind)
     otls/hassan_tree_weight.hda    "Hassan Tree Weight"   (hassan::tree_weight)
     otls/hassan_tree_break.hda     "Hassan Tree Break"    (hassan::tree_break)
+    otls/hassan_tree_season.hda    "Hassan Tree Season"   (hassan::tree_season)
 
     hython tools/build_hassan_tree.py
 
@@ -2014,6 +2015,224 @@ int n = npoints(1);
 i@__err = n == 0 ? 1 : (npoints(2) != n ? 2 : 0);
 """
 
+# ---------------------------------------------------------------------------------------------
+# Tree Season
+
+# Leaves and the wood they are fused to part: a point shared by a leaf and wood is split.
+LEAF_SIDE_VEX = r"""
+string g = chs("../leaf_group");
+string tn = primintrinsic(0, "typename", @primnum);
+int lf = (g != "" && inprimgroup(0, g, @primnum)) || startswith(tn, "Packed");
+for (int k = 0; k < primvertexcount(0, @primnum); k++)
+    setvertexattrib(0, "__lf", -1, vertexindex(0, @primnum, k), lf);
+"""
+
+# Autumn, leaf by leaf. Each leaf turns in its own time: the more exposed (Tree Growth's `light`,
+# or high and outside in the crown) the earlier, with patches of the crown and single leaves out
+# of step. As it turns, its chlorophyll breaks down and the yellow carotenoids it always had show;
+# a leaf in the sun makes red anthocyanins on top (Red); then it browns and lets go. A fallen leaf
+# drops at its own slow speed, swinging from side to side and rocking as it goes, carried by the
+# wind, and lies flat where it lands. Nothing is simulated: when a leaf let go is found from the
+# Autumn of the seconds before (it can be animated).
+SEASON_VEX = r"""
+int np = npoints(0);
+float now = @Time;
+float dt = 1.0 / 24.0;
+int K = 1440;
+float Ah[];
+resize(Ah, K + 1);
+for (int k = 0; k <= K; k++)
+    Ah[k] = chf("../autumn", now - k * dt);
+float A = Ah[0];
+float order = chf("../order"), var = chf("../variation"), red = chf("../red");
+float vfall = max(chf("../fall_speed"), 0.05), swing = chf("../swing");
+float ws = chf("../wind_speed");
+float waz = radians(chf("../wind_direction"));
+vector wdir = set(cos(waz), 0, -sin(waz));
+int seed = chi("../seed");
+int setcd = chi("../set_color");
+int keep = chi("../keep_fallen");
+int haslight = haspointattrib(0, "light");
+vector up = {0, 1, 0};
+
+// the crown: its height, its axis and how far out it reaches; the ground under it
+vector lo = {1e30, 1e30, 1e30}, hi = {-1e30, -1e30, -1e30};
+for (int i = 0; i < np; i++) {
+    vector p = point(0, "P", i);
+    lo = min(lo, p);
+    hi = max(hi, p);
+}
+float ground = lo.y;
+vector axis = (lo + hi) * 0.5;
+float rmax = 1e-6;
+for (int i = 0; i < np; i++) {
+    vector p = point(0, "P", i);
+    rmax = max(rmax, length(set(p.x - axis.x, 0, p.z - axis.z)));
+}
+
+// each leaf: where it is, which way it faces, how low it reaches
+int piece[];
+vector cen[], nrm[];
+float cnt[];
+resize(piece, np);
+resize(cen, np);
+resize(nrm, np);
+resize(cnt, np);
+matrix3 one = ident();
+for (int i = 0; i < np; i++) {
+    piece[i] = point(0, "__piece", i);
+    setpointattrib(0, "__Mn", i, one);
+    if (piece[i] >= 0) {
+        vector p = point(0, "P", i);
+        cen[piece[i]] += p;
+        cnt[piece[i]] += 1;
+    }
+}
+for (int pr = 0; pr < nprimitives(0); pr++) {
+    int p0 = primpoint(0, pr, 0);
+    if (p0 >= 0 && piece[p0] >= 0)
+        nrm[piece[p0]] += prim_normal(0, pr, {0.5, 0.5});
+}
+
+float sen[];
+vector col[], newc[];
+matrix3 rot[];
+int gone[], fell[];
+resize(fell, np);
+resize(sen, np);
+resize(col, np);
+resize(newc, np);
+resize(rot, np);
+resize(gone, np);
+for (int r = 0; r < np; r++) {
+    if (cnt[r] <= 0)
+        continue;
+    vector c = cen[r] / cnt[r];
+    float h1 = rand(set(r, seed, 1.3)), h2 = rand(set(r, seed, 2.7)), h3 = rand(set(r, seed, 4.1));
+    float e;
+    if (haslight)
+        e = point(0, "light", r);
+    else
+        e = 0.5 * clamp((c.y - lo.y) / max(hi.y - lo.y, 1e-6), 0.0, 1.0)
+          + 0.5 * clamp(length(set(c.x - axis.x, 0, c.z - axis.z)) / rmax, 0.0, 1.0);
+    float patch = onoise(c / 2.5 + set(seed * 3.1, 0.7, 1.9));
+    float st = clamp(0.08 + 0.45 * lerp(0.5, 1 - e, order) + 0.25 * var * (patch + h1 - 0.5), 0.02, 0.62);
+    float ft = min(st + 0.28 + 0.08 * h2, 0.98);
+
+    // pigments
+    float prog = clamp((A - st) / 0.3, 0.0, 1.0);
+    float chl = 1 - smooth(0.0, 0.45, prog);
+    float anth = clamp(red * e * (0.6 + 0.8 * h3), 0.0, 1.0) * smooth(0.15, 0.55, prog);
+    float brown = smooth(0.7, 1.0, prog);
+    vector green = set(0.16, 0.32, 0.06) * (0.85 + 0.3 * h1);
+    vector cc = lerp(set(0.80, 0.58, 0.08), green, chl);
+    cc = lerp(cc, set(0.62, 0.08, 0.04), anth);
+    cc = lerp(cc, set(0.30, 0.18, 0.08), brown);
+    sen[r] = prog;
+    col[r] = cc;
+    newc[r] = c;
+    rot[r] = ident();
+    if (A < ft)
+        continue;
+    fell[r] = 1;
+
+    // how long ago it let go
+    float tf = K * dt;
+    for (int k = 1; k <= K; k++)
+        if (Ah[k] < ft) {
+            float a = Ah[k - 1], b = Ah[k];
+            tf = (k - 1 + (a - ft) / max(a - b, 1e-9)) * dt;
+            break;
+        }
+    float vt = vfall * (0.7 + 0.6 * h2), tau = 0.2;
+    float drop = c.y - ground;
+    // when it lands
+    float t0 = 0, t1 = drop / vt + 1;
+    for (int it = 0; it < 30; it++) {
+        float tm = 0.5 * (t0 + t1);
+        if (vt * (tm - tau * (1 - exp(-tm / tau))) < drop)
+            t0 = tm;
+        else
+            t1 = tm;
+    }
+    float tl = t1;
+    float t = min(tf, tl);
+    float fy = vt * (t - tau * (1 - exp(-t / tau)));
+    float freq = 0.6 + 0.6 * h3, ph = 6.2832 * h1;
+    vector side = normalize(cross(up, set(cos(6.2832 * h2), 0, sin(6.2832 * h2))));
+    float grow = smooth(0.0, 0.6, t);
+    vector pos = c + set(0, -fy, 0) + wdir * (0.8 * ws * t)
+               + side * (swing * (0.15 + 0.2 * h1) * sin(6.2832 * freq * t + ph) * grow);
+    matrix3 R = ident();
+    if (tf < tl) {
+        rotate(R, 0.7 * swing * grow * sin(6.2832 * freq * t + ph + 1.5708), cross(side, up));
+        rotate(R, (1.5 + 2 * h3) * t, up);
+    } else {
+        // on the ground: it lies flat, face up or down as it came
+        vector n = length(nrm[r]) > 1e-9 ? normalize(nrm[r]) : up;
+        R = dihedral(n, n.y >= 0 ? up : -up);
+        rotate(R, (1.5 + 2 * h3) * t, up);
+        if (!keep && tf > tl + 1)
+            gone[r] = 1;
+    }
+    newc[r] = pos;
+    rot[r] = R;
+}
+
+for (int i = 0; i < np; i++) {
+    int r = piece[i];
+    if (r < 0)
+        continue;
+    if (gone[r]) {
+        removepoint(0, i);
+        continue;
+    }
+    vector p = point(0, "P", i);
+    vector q = newc[r] + (p - cen[r] / cnt[r]) * rot[r];
+    setpointattrib(0, "P", i, q);
+    setpointattrib(0, "__R", i, rot[r]);
+    setpointattrib(0, "__Mn", i, rot[r]);
+    setpointattrib(0, "senescence", i, sen[r]);
+    setpointattrib(0, "fallen", i, fell[r]);
+    if (setcd)
+        setpointattrib(0, "Cd", i, col[r]);
+    if (haspointattrib(0, "N")) {
+        vector n = point(0, "N", i);
+        if (length(n) > 0)
+            setpointattrib(0, "N", i, normalize(n * rot[r]));
+    }
+}
+"""
+
+# A fallen leaf lies on the ground, not in it: lifted by its lowest point.
+SEASON_LAND_VEX = r"""
+int np = npoints(0);
+float ground = 1e30;
+for (int i = 0; i < np; i++) {
+    vector p = point(0, "P", i);
+    if (point(0, "__piece", i) < 0)
+        ground = min(ground, p.y);
+}
+float low[];
+resize(low, np);
+for (int i = 0; i < np; i++)
+    low[i] = 1e30;
+for (int i = 0; i < np; i++) {
+    int r = point(0, "__piece", i);
+    if (r >= 0 && point(0, "fallen", i)) {
+        vector p = point(0, "P", i);
+        low[r] = min(low[r], p.y);
+    }
+}
+for (int i = 0; i < np; i++) {
+    int r = point(0, "__piece", i);
+    if (r >= 0 && low[r] < ground) {
+        vector p = point(0, "P", i);
+        setpointattrib(0, "P", i, p + set(0, ground - low[r] + 1e-3, 0));
+    }
+}
+"""
+
 # Input 0: the mesh, 1: the rest skeleton, 2: the skeleton to blow on (may be empty).
 WIND_CHECK_VEX = r'''
 int n = npoints(1);
@@ -2375,6 +2594,52 @@ Reset Cache:
     Drop the stress kept from earlier frames.
 Rigid Group:
     Primitives that move as a whole (the Leaf Generator puts its cards in leaf).
+"""
+
+HELP_SEASON = """= Hassan Tree Season =
+
+#type: node
+#context: sop
+#internal: hassan::tree_season
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, autumn, fall, leaves, season
+
+\"\"\"Turns the leaves of a SideFX Labs tree in autumn and lets them fall.\"\"\"
+
+Connect a tree: the Labs tree's *Mesh Output*, or the first output of any Hassan Tree node (Growth, Wind, Weight, Break). Animate *Autumn* from 0 (summer) to 1 (bare).
+
+Each leaf turns in its own time: the more exposed it is, the earlier (Tree Growth's `light` where the tree has it, otherwise high and outside in the crown), with patches of the crown and single leaves out of step (*Order*, *Variation*). As it turns, its chlorophyll breaks down and the yellow carotenoids it always had show; a leaf in the sun makes red anthocyanins on top (*Red*); then it browns and lets go.
+
+A fallen leaf drops at its own slow speed, swinging from side to side and rocking as it goes, carried by the wind, and lies flat where it lands (on the tree's lowest point). Nothing is simulated: when a leaf let go is found from the Autumn of the minute before, so frames can be scrubbed.
+
+Leaves are the *Rigid Group* and packed primitives; points they share with the wood are split. The leaves get `Cd` (with *Set Color*), `senescence` (0 green to 1 brown) and `fallen`.
+
+@parameters
+
+Autumn:
+    How far autumn has come: 0 summer, about 0.5 the most colour, 1 bare. Animate it.
+Order:
+    How much exposure decides when a leaf turns (0 all at random).
+Variation:
+    How far patches of the crown and single leaves are out of step.
+Red:
+    How much red sunlit leaves make (maples a lot, birches none).
+Set Color:
+    Write the leaf colour to Cd.
+Fall Speed:
+    How fast a leaf drops once it flutters, in m/s (about 1).
+Swing:
+    How far a falling leaf swings and rocks.
+Wind Speed:
+    The wind that carries falling leaves, in m/s (match Tree Wind's Speed).
+Wind Direction:
+    Where it blows to, in degrees around Y: 0 is +X, 90 is -Z.
+Keep Fallen:
+    Leaves stay where they land; off removes them a second after.
+Seed:
+    Another order of leaves.
+Rigid Group:
+    The leaves (the Leaf Generator puts its cards in leaf).
 """
 
 MODULE = "import hou\n"
@@ -2745,10 +3010,57 @@ def build_break(geo) -> str:
     return path
 
 
+def build_season(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_tree_season")
+    mesh = sub.indirectInputs()[0]
+    side = _wrangle(sub, "leaf_side", "primitive", LEAF_SIDE_VEX, mesh)
+    split = sub.createNode("splitpoints", "leaf_split")
+    split.parm("useattrib").set(1)
+    split.parm("attribname").set("__lf")
+    split.parm("tol").set(0.5)
+    split.setInput(0, side)
+    rigid = _wrangle(sub, "leaves", "detail", RIGID_VEX, split)
+    season = _wrangle(sub, "season", "detail", SEASON_VEX, rigid)
+    land = _wrangle(sub, "land", "detail", SEASON_LAND_VEX, season)
+    normals = _wrangle(sub, "season_vertex_n", "vertex", VERTEX_N_VEX, land)
+    packed = _wrangle(sub, "season_packed", "primitive", PACKED_VEX, normals)
+    sub.createNode("output", "output0").setInput(0, _clean(sub, "season_clean", packed))
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(_float("autumn", "Autumn", 0, 0, 1,
+                        "How far autumn has come: 0 summer, about 0.5 the most colour, 1 bare. "
+                        "Animate it.", strict=True))
+    parms.append(_float("order", "Order", 0.7, 0, 1,
+                        "How much exposure decides when a leaf turns (0 all at random).", strict=True))
+    parms.append(_float("variation", "Variation", 0.4, 0, 1,
+                        "How far patches of the crown and single leaves are out of step.", strict=True))
+    parms.append(_float("red", "Red", 0.5, 0, 1,
+                        "How much red sunlit leaves make (maples a lot, birches none).", strict=True))
+    parms.append(_p(hou.ToggleParmTemplate, "set_color", "Set Color", default_value=True,
+                    help="Write the leaf colour to Cd."))
+    parms.append(_float("fall_speed", "Fall Speed", 1, 0.2, 3,
+                        "How fast a leaf drops once it flutters, in m/s (about 1)."))
+    parms.append(_float("swing", "Swing", 1, 0, 2, "How far a falling leaf swings and rocks."))
+    parms.append(_float("wind_speed", "Wind Speed", 2, 0, 20,
+                        "The wind that carries falling leaves, in m/s (match Tree Wind's Speed)."))
+    parms.append(_float("wind_direction", "Wind Direction", 0, 0, 360,
+                        "Where it blows to, in degrees around Y: 0 is +X, 90 is -Z."))
+    parms.append(_p(hou.ToggleParmTemplate, "keep_fallen", "Keep Fallen", default_value=True,
+                    help="Leaves stay where they land; off removes them a second after."))
+    parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
+                    help="Another order of leaves."))
+    parms.append(_leaf_group())
+    path = _asset(sub, "hassan::tree_season", "hassan_tree_season.hda", "Hassan Tree Season",
+                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_SEASON, inputs=(1, 1))
+    _labels(path, "hassan::tree_season", ["Tree"], ["Tree in Season"])
+    return path
+
+
 def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
     paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo),
-             build_weight(geo), build_break(geo)]
+             build_weight(geo), build_break(geo), build_season(geo)]
     geo.destroy()
     return paths
 
