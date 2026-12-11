@@ -112,6 +112,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - **Tree Prune** cuts branches away (by level, lifting the crown, thinning, dead or shaded
     wood, a cutter shape for topiary, or a joint group), leaving a short stub closed with a cap in
     the `wound` group; its outputs are the mesh and rest skeleton for the other Tree nodes
+  - **Tree Roots** grows the tree's roots by space colonization through soil richest near the
+    surface: main roots around the trunk's foot, an optional tap root, pipe-model thickness and
+    the thick roots near the trunk heaving out of the ground
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -527,6 +530,8 @@ MIT
   - **Tree Prune**은 가지를 잘라냅니다(레벨, 수관 올리기, 솎아내기, 죽은·그늘진 가지, 토피어리용 커터 형상,
     관절 그룹). 짧은 그루터기를 남기고 단면을 `wound` 그룹 캡으로 막으며, 두 출력은 다른 Tree 노드의
     메쉬와 기본 골격으로 그대로 쓸 수 있습니다
+  - **Tree Roots**는 지표 가까이 양분이 많은 흙 속으로 space colonization으로 뿌리를 키웁니다. 줄기 밑동을
+    둘러싼 주근, 선택적인 곧은뿌리, 파이프 모델 굵기, 줄기 근처 굵은 뿌리가 땅 위로 드러나는 모습까지
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다

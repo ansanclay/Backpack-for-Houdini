@@ -8,6 +8,7 @@
     otls/hassan_tree_break.hda     "Hassan Tree Break"    (hassan::tree_break)
     otls/hassan_tree_season.hda    "Hassan Tree Season"   (hassan::tree_season)
     otls/hassan_tree_prune.hda     "Hassan Tree Prune"    (hassan::tree_prune)
+    otls/hassan_tree_roots.hda     "Hassan Tree Roots"    (hassan::tree_roots)
 
     hython tools/build_hassan_tree.py
 
@@ -2170,6 +2171,226 @@ i@__err = n == 0 ? 1 : (npoints(2) > 0 && npoints(2) != n ? 2 : 0);
 """
 
 # ---------------------------------------------------------------------------------------------
+# Tree Roots
+
+# The roots of a tree (a Python SOP on its skeleton), grown by space colonization (Runions et al.
+# 2007) through soil: water and nutrients (the attraction points) are richest near the surface and
+# thin out with depth and away from the tree; every root tip grows toward the points it is the
+# nearest tip to, and a point is used up once a root reaches it, so roots spread out instead of
+# crowding. Main roots leave the trunk's foot all around it; roots keep their way (Straightness),
+# lean down a little (Gravitropism) and stay below the surface. Each root is as thick as the pipe
+# model makes it (cross sections of what it feeds summed with exponent 2.5), the main roots as
+# thick as the trunk can carry; near the trunk the thick roots heave up out of the ground (Flare).
+ROOTS_PY = """
+import numpy as np
+
+import hou
+
+node = hou.pwd()
+geo = node.geometry()
+hda = node.parent()
+
+
+def ev(name):
+    return hda.evalParm(name)
+
+
+n_sk = geo.intrinsicValue("pointcount")
+if n_sk:
+    P = np.frombuffer(geo.pointFloatAttribValuesAsString("P"), np.float32).reshape(-1, 3).astype(float)
+    R = np.ones(n_sk) * 0.1
+    if geo.findPointAttrib("radius") is not None:
+        R = np.frombuffer(geo.pointFloatAttribValuesAsString("radius"), np.float32).astype(float)
+geo.clear()
+if n_sk:
+    ground = P[:, 1].min()
+    low = P[:, 1] < ground + 0.05 * (P[:, 1].max() - ground) + 1e-6
+    base = P[low].mean(axis=0)
+    base[1] = ground
+    r0 = max(R[low].max(), 1e-3)
+    crown = max(np.hypot(P[:, 0] - base[0], P[:, 2] - base[2]).max(), 4 * r0)
+
+    rng = np.random.RandomState(int(ev("seed")))
+    spread = ev("spread") * crown
+    depth = max(ev("depth"), 0.01)
+    step = max(ev("segment_length"), 0.005)
+    infl = ev("influence") * step
+    kill = 2.0 * step
+    grav = ev("gravitropism")
+    straight = ev("straightness")
+    count = int(ev("attractors"))
+
+    # the soil: richer near the surface and the tree
+    m = count * 4
+    rho = spread * np.sqrt(rng.random_sample(m))
+    keep = rng.random_sample(m) < np.exp(-rho / (0.45 * spread))
+    rho = rho[keep][:count]
+    th = rng.random_sample(len(rho)) * 2 * np.pi
+    dz = np.minimum(-np.log(1 - rng.random_sample(len(rho))) * depth, 5 * depth) + 0.02
+    rho = np.maximum(rho, r0 * 1.2)
+    att = np.stack([base[0] + rho * np.cos(th), ground - dz, base[2] + rho * np.sin(th)], axis=1)
+    if ev("tap_root"):
+        k = max(count // 12, 10)
+        tz = rng.random_sample(k) * ev("tap_depth")
+        tr = rng.random_sample(k) * (r0 + 0.08 * tz)
+        tt = rng.random_sample(k) * 2 * np.pi
+        att = np.concatenate([att, np.stack([base[0] + tr * np.cos(tt), ground - 0.05 - tz,
+                                             base[2] + tr * np.sin(tt)], axis=1)])
+
+    pos, par, dirs, main = [], [], [], []
+
+    def add(p, parent, d, mi):
+        pos.append(np.asarray(p, float))
+        par.append(parent)
+        dirs.append(np.asarray(d, float) / max(np.linalg.norm(d), 1e-9))
+        main.append(mi)
+        return len(pos) - 1
+
+    # main roots around the foot, a few steps out before they look for soil
+    nm = int(ev("main_roots"))
+    for k in range(nm):
+        a = 2 * np.pi * (k + 0.35 * (rng.random_sample() - 0.5)) / max(nm, 1)
+        d = np.array([np.cos(a), -0.25 - 0.2 * rng.random_sample(), np.sin(a)])
+        i = add(base + np.array([0.5 * r0 * np.cos(a), -0.3 * r0, 0.5 * r0 * np.sin(a)]), -1, d, k)
+        for s_ in range(3):
+            i = add(pos[i] + step * dirs[i], i, dirs[i], k)
+    if ev("tap_root"):
+        i = add(base + np.array([0, -0.3 * r0, 0]), -1, [0, -1, 0], nm)
+        for s_ in range(3):
+            i = add(pos[i] + step * np.array([0, -1.0, 0]), i, [0, -1, 0], nm)
+
+    A = len(att)
+    alive = np.ones(A, bool)
+    near = np.full(A, -1)
+    nd = np.full(A, np.inf)
+
+    def update(first):
+        idx = np.arange(first, len(pos))
+        if not len(idx):
+            return
+        live = np.nonzero(alive)[0]
+        if not len(live):
+            return
+        Pn = np.array(pos[first:])
+        d = np.linalg.norm(att[live][:, None, :] - Pn[None, :, :], axis=2)
+        j = d.argmin(axis=1)
+        dm = d[np.arange(len(live)), j]
+        better = dm < nd[live]
+        near[live[better]] = idx[j[better]]
+        nd[live[better]] = dm[better]
+        dead = live[d.min(axis=1) < kill]
+        alive[dead] = False
+
+    update(0)
+    kids = {}
+    with hou.InterruptableOperation("Tree Roots: growing", open_interrupt_dialog=True) as op:
+        for it in range(int(ev("max_steps"))):
+            act = alive & (nd < infl)
+            if not act.any():
+                break
+            first = len(pos)
+            src = near[act]
+            u = att[act] - np.array(pos)[src]
+            u /= np.maximum(np.linalg.norm(u, axis=1), 1e-9)[:, None]
+            acc = {}
+            for s_, v in zip(src, u):
+                acc[s_] = acc.get(s_, 0) + v
+            for i, v in acc.items():
+                n = np.linalg.norm(v)
+                if n < 1e-6 or kids.get(i, 0) >= 3:
+                    continue
+                d = v / n + straight * dirs[i] + grav * np.array([0, -1.0, 0])
+                d /= max(np.linalg.norm(d), 1e-9)
+                q = pos[i] + step * d
+                if q[1] > ground - 0.02:
+                    d[1] = min(d[1], -0.05)
+                    d /= np.linalg.norm(d)
+                    q = pos[i] + step * d
+                kids[i] = kids.get(i, 0) + 1
+                add(q, i, d, main[i])
+            if len(pos) == first:
+                break
+            update(first)
+            op.updateProgress(1 - alive.mean())
+
+    N = len(pos)
+    pos = np.array(pos)
+    par = np.array(par)
+    # roots bend smoothly: relax each node toward the middle of its parent and children
+    nch = np.zeros(N)
+    csum = np.zeros((N, 3))
+    for i in range(N):
+        if par[i] >= 0:
+            nch[par[i]] += 1
+    hasp = par >= 0
+    for it_ in range(4):
+        csum[:] = 0
+        np.add.at(csum, par[hasp], pos[hasp])
+        mid = np.where((nch > 0)[:, None], csum / np.maximum(nch, 1)[:, None], pos)
+        tgt = 0.5 * (pos[np.maximum(par, 0)] + mid)
+        move = hasp & (nch > 0)
+        pos[move] += 0.5 * (tgt[move] - pos[move])
+    # the pipe model, from the tips in
+    gam = 2.5
+    s2 = np.zeros(N)
+    r = np.zeros(N)
+    for i in range(N - 1, -1, -1):
+        r[i] = s2[i] ** (1 / gam) if s2[i] > 0 else 1.0
+        if par[i] >= 0:
+            s2[par[i]] += r[i] ** gam
+    roots_ = np.nonzero(par < 0)[0]
+    r *= 0.45 * r0 / max(r[roots_].max(), 1e-9)
+    # the flare: thick roots running just under the surface near the trunk rise out of it
+    h = np.hypot(pos[:, 0] - base[0], pos[:, 2] - base[2])
+    f = np.exp(-np.maximum(h - r0, 0) / (3 * r0))
+    under = ground - pos[:, 1] - r
+    w = f * np.clip(1 - under / (2 * r), 0, 1)
+    up = ground - r + 2 * ev("flare") * r
+    pos[:, 1] = np.where(up > pos[:, 1], pos[:, 1] + (up - pos[:, 1]) * w, pos[:, 1])
+
+    # roots as curves: a root goes on through its thickest child, the others start anew
+    ch = [[] for _ in range(N)]
+    for i in range(1, N):
+        if par[i] >= 0:
+            ch[par[i]].append(i)
+    chains = []
+    todo = [(i, None) for i in roots_]
+    while todo:
+        i, start = todo.pop()
+        c = [start] if start is not None else []
+        while True:
+            c.append(i)
+            if not ch[i]:
+                break
+            cs = sorted(ch[i], key=lambda k: -r[k])
+            for k in cs[1:]:
+                todo.append((k, i))
+            i = cs[0]
+        if len(c) > (2 if start is not None else 1):
+            chains.append(c)
+    rmin = ev("min_radius")
+    flat = [i for c in chains for i in c]
+    pts = geo.createPoints([hou.Vector3(*pos[i]) for i in flat])
+    k = 0
+    polys = []
+    for c in chains:
+        polys.append(pts[k:k + len(c)])
+        k += len(c)
+    geo.createPolygons(polys, False)
+    fl = np.array(flat)
+    for name, vals in (("radius", r[fl]), ("pscale", np.maximum(r[fl], rmin)),
+                       ("depth", np.maximum(ground - pos[fl, 1], 0))):
+        geo.addAttrib(hou.attribType.Point, name, 0.0)
+        geo.setPointFloatAttribValuesFromString(name, vals.astype(np.float32).tobytes())
+    geo.addAttrib(hou.attribType.Point, "root_id", 0)
+    geo.setPointIntAttribValuesFromString("root_id", np.array([main[i] for i in flat], np.int32).tobytes())
+"""
+
+ROOTS_CHECK_VEX = r"""
+i@__err = npoints(1) == 0 ? 1 : 0;
+"""
+
+# ---------------------------------------------------------------------------------------------
 # Tree Season
 
 # Leaves and the wood they are fused to part: a point shared by a leaf and wood is split.
@@ -2857,6 +3078,56 @@ Seed:
     Another pick for Thinning.
 """
 
+HELP_ROOTS = """= Hassan Tree Roots =
+
+#type: node
+#context: sop
+#internal: hassan::tree_roots
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, roots, space colonization
+
+\"\"\"Grows the roots of a SideFX Labs tree.\"\"\"
+
+Connect the tree's skeleton ([Hassan Tree Skeleton|Node:sop/hassan--tree_skeleton], or Tree Prune's second output): its foot, the thickness of its trunk and the reach of its crown set where and how far the roots go. The first output is the roots as a mesh (with UVs), the second as curves with `radius`, `depth` and `root_id` (the main root each belongs to).
+
+The roots grow by space colonization through soil: water and nutrients (*Attractors* points) are richest near the surface (*Depth* is how fast they thin out downward) and near the tree (out to *Spread* times the crown's reach); every root tip grows toward the points it is the nearest tip to, a point is used up once a root reaches it, so roots fan out instead of crowding. *Main Roots* leave the trunk's foot all around it; roots keep their way (*Straightness*), lean down (*Gravitropism*), stay below the surface, and a *Tap Root* can go straight down.
+
+Each root is as thick as the pipe model makes it (the cross sections of all it feeds, summed with exponent 2.5), the main roots as thick as the trunk carries; near the trunk the thick roots heave up out of the ground (*Flare*).
+
+@parameters
+
+Main Roots:
+    How many roots leave the trunk's foot.
+Spread:
+    How far roots reach, as a part of the crown's reach (trees: about 1 to 3).
+Depth:
+    How deep the soil feeds roots: the attraction points thin out by e every this many meters.
+Tap Root:
+    A root going straight down under the trunk.
+Tap Depth:
+    How deep it goes, in meters.
+Attractors:
+    How many attraction points: more makes more, finer roots.
+Segment Length:
+    How far a root tip grows at a time, in meters.
+Influence:
+    How far a tip feels the soil, in segments.
+Straightness:
+    How much a root keeps its way.
+Gravitropism:
+    How much roots lean down.
+Flare:
+    How far the thick roots near the trunk rise out of the ground (0 none, 0.5 half out).
+Min Radius:
+    The thinnest root the mesh draws.
+Sides:
+    The sides of the root tubes.
+Max Steps:
+    How many times the roots grow at most.
+Seed:
+    Another root system.
+"""
+
 MODULE = "import hou\n"
 
 BREAK_MODULE = """import hou
@@ -3351,11 +3622,70 @@ def build_prune(geo) -> str:
     return path
 
 
+def build_roots(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_tree_roots")
+    rest = sub.indirectInputs()[0]
+    grow = sub.createNode("python", "grow_roots")
+    grow.parm("python").set(ROOTS_PY.strip() + "\n")
+    grow.setInput(0, rest)
+    sweep = sub.createNode("sweep::2.0", "root_tubes")
+    sweep.parm("surfaceshape").set(1)
+    sweep.parm("radius").set(1)
+    sweep.parm("cols").setExpression('ch("../sides")')
+    sweep.parm("endcaptype").set(1)
+    sweep.parm("computeuvs").set(1)
+    sweep.setInput(0, grow)
+    check = _wrangle(sub, "check", "detail", ROOTS_CHECK_VEX, rest, rest)
+    err = _error(sub, "needs_skeleton", sweep, check, [
+        "Connect the tree's skeleton (Hassan Tree Skeleton) to the input."])
+    sub.createNode("output", "output0").setInput(0, err)
+    out1 = sub.createNode("output", "output1")
+    out1.parm("outputidx").set(1)
+    out1.setInput(0, grow)
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(_p(hou.IntParmTemplate, "main_roots", "Main Roots", 1, default_value=(7,), min=1,
+                    max=16, help="How many roots leave the trunk's foot."))
+    parms.append(_float("spread", "Spread", 1.5, 0.3, 4,
+                        "How far roots reach, as a part of the crown's reach."))
+    parms.append(_float("depth", "Depth", 0.5, 0.05, 3,
+                        "How deep the soil feeds roots: attraction points thin out by e every this "
+                        "many meters."))
+    parms.append(_p(hou.ToggleParmTemplate, "tap_root", "Tap Root", default_value=False,
+                    help="A root going straight down under the trunk."))
+    parms.append(_float("tap_depth", "Tap Depth", 2, 0.2, 8, "How deep it goes, in meters.",
+                        disable_when="{ tap_root == 0 }"))
+    parms.append(_p(hou.IntParmTemplate, "attractors", "Attractors", 1, default_value=(2500,),
+                    min=100, max=20000, help="How many attraction points: more makes more, finer "
+                    "roots."))
+    parms.append(_float("segment_length", "Segment Length", 0.12, 0.02, 0.5,
+                        "How far a root tip grows at a time, in meters."))
+    parms.append(_float("influence", "Influence", 10, 3, 30, "How far a tip feels the soil, in "
+                        "segments."))
+    parms.append(_float("straightness", "Straightness", 0.6, 0, 3, "How much a root keeps its way."))
+    parms.append(_float("gravitropism", "Gravitropism", 0.15, 0, 2, "How much roots lean down."))
+    parms.append(_float("flare", "Flare", 0.4, 0, 1,
+                        "How far the thick roots near the trunk rise out of the ground.", strict=True))
+    parms.append(_float("min_radius", "Min Radius", 0.004, 0.0005, 0.05,
+                        "The thinnest root the mesh draws."))
+    parms.append(_p(hou.IntParmTemplate, "sides", "Sides", 1, default_value=(8,), min=3, max=24,
+                    help="The sides of the root tubes."))
+    parms.append(_p(hou.IntParmTemplate, "max_steps", "Max Steps", 1, default_value=(250,), min=10,
+                    max=2000, help="How many times the roots grow at most."))
+    parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
+                    help="Another root system."))
+    path = _asset(sub, "hassan::tree_roots", "hassan_tree_roots.hda", "Hassan Tree Roots",
+                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_ROOTS, inputs=(1, 1))
+    _labels(path, "hassan::tree_roots", ["Rest Skeleton"], ["Roots", "Root Curves"])
+    return path
+
+
 def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
     paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo),
              build_weight(geo), build_break(geo), build_season(geo),
-             build_prune(geo)]
+             build_prune(geo), build_roots(geo)]
     geo.destroy()
     return paths
 
