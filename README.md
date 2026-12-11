@@ -102,6 +102,10 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - **Tree Wind** takes animated Speed and Direction (gusts travel the way the air really went),
     gives the bending stress `stress` in MPa (added to Tree Weight's), and keeps branches out of
     colliders on a fourth input
+  - **Tree Break** breaks branches where Tree Wind or Tree Weight bends them past the strength of
+    their wood (weak spots and dead wood first) and lets them fall: downwind, tumbling, slowed by
+    air, tipping over to lie on the ground. The stress of earlier frames is cooked once and kept
+    in a cache; the mesh splits cleanly at each break
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -508,6 +512,9 @@ MIT
     셰이딩용 `birth`, `age`, `light`, `dead` 점 속성이 붙고 Deform·Wind·Weight가 그대로 넘깁니다
   - **Tree Wind**는 Speed·Direction 애니메이션을 받고(돌풍이 실제 공기 흐름을 따라 이동), 굽힘 응력 `stress`(MPa,
     Tree Weight의 응력에 더함)를 내보내며, 네 번째 입력의 컬라이더 안으로 가지가 들어가지 않게 합니다
+  - **Tree Break**는 Tree Wind나 Tree Weight가 나무의 강도 이상으로 휘게 한 가지를 부러뜨리고(약한 곳과 죽은
+    가지 먼저) 떨어뜨립니다: 바람 방향으로 회전하며 공기 저항을 받고 땅에 닿으면 넘어져 눕습니다.
+    이전 프레임의 응력은 한 번만 계산해 캐시에 두고, 메쉬는 부러진 곳에서 깔끔하게 분리됩니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다

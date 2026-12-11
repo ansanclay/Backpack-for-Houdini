@@ -5,6 +5,7 @@
     otls/hassan_tree_growth.hda    "Hassan Tree Growth"   (hassan::tree_growth)
     otls/hassan_tree_wind.hda      "Hassan Tree Wind"     (hassan::tree_wind)
     otls/hassan_tree_weight.hda    "Hassan Tree Weight"   (hassan::tree_weight)
+    otls/hassan_tree_break.hda     "Hassan Tree Break"    (hassan::tree_break)
 
     hython tools/build_hassan_tree.py
 
@@ -23,7 +24,7 @@ import shutil
 
 import hou
 
-from build_hassan_pipeline import OTLS, _asset, _p
+from build_hassan_pipeline import OTLS, _asset, _button, _p
 
 # Shared by the wrangles that read a skeleton on their second input, prepared by LINKS_VEX:
 # i@__parent (the joint above), i@__next / i@__prev (the neighbours in the same branch).
@@ -437,6 +438,13 @@ foreach (int j; order) {
         Lc[j] = Lc[r];
         cc[j] = cc[r];
     }
+    if (haspointattrib(0, "broken")) {
+        int b = point(0, "broken", j);
+        if (b >= 0 && (b == j || point(0, "broken", r) != b)) {
+            Lc[j] = ident();
+            cc[j] = 0;
+        }
+    }
     vector G = point(0, "P", j);
     matrix3 X = point(0, "transform", j), Xr = point(1, "transform", j);
     Gc[j] = G * Lc[j] + cc[j];
@@ -667,25 +675,47 @@ for (int j = 0; j < n; j++)
 DEFORM_VEX = FUNCS + r'''
 // Input 1: the joints as they are now (aimed), input 2: the rest skeleton.
 int j0 = i@__j0;
+// Tree Break: points that stay with the tree follow the tree as it is without the break
+int tg = 1, fly = -1;
+if (npoints(3) > 0) {
+    fly = point(0, "__fly", @ptnum);
+    if (fly < 0)
+        tg = 3;
+    setpointattrib(0, "broken", @ptnum, fly);
+    float bt = -1;
+    if (fly >= 0)
+        bt = point(tg, "break_time", fly);
+    setpointattrib(0, "break_time", @ptnum, bt);
+}
 if (j0 >= 0) {
     int j1 = i@__j1;
     float t = f@__t;
     // Tree Growth's attributes, from the joints the point follows
     foreach (string an; {"birth", "age", "light", "dead", "stress"}) {
-        if (haspointattrib(1, an)) {
-            float a0 = point(1, an, j0), a1 = point(1, an, j1);
+        if (haspointattrib(tg, an)) {
+            float a0 = point(tg, an, j0), a1 = point(tg, an, j1);
             setpointattrib(0, an, @ptnum, lerp(a0, a1, t));
         }
     }
-    vector G0 = point(1, "P", j0), G1 = point(1, "P", j1);
-    matrix3 X0 = point(1, "transform", j0), X1 = point(1, "transform", j1);
+    vector G0 = point(tg, "P", j0), G1 = point(tg, "P", j1);
+    matrix3 X0 = point(tg, "transform", j0), X1 = point(tg, "transform", j1);
     vector A = lerp(G0 + v@__o0 * X0, G1 + v@__o1 * X1, t);
     matrix3 Mn = ident();
-    if (i@__rigid) {
+    // a point of a broken piece that follows joints left standing moves with the piece's root
+    if (fly >= 0 && (point(1, "broken", j0) != fly || point(1, "broken", j1) != fly)) {
+        vector Gb = point(1, "P", fly), Gb0 = point(2, "P", fly);
+        matrix3 Xb = point(1, "transform", fly), Xb0 = point(2, "transform", fly);
+        matrix3 M = safe_invert(Xb0) * Xb;
+        @P = Gb + (@P - Gb0) * M;
+        if (abs(determinant(M)) > 1e-12)
+            Mn = transpose(invert(M));
+        if (i@__rigid)
+            3@__R = M;
+    } else if (i@__rigid) {
         float s0 = 1, s1 = 1;
-        if (haspointattrib(1, "attach_scale")) {
-            s0 = point(1, "attach_scale", j0);
-            s1 = point(1, "attach_scale", j1);
+        if (haspointattrib(tg, "attach_scale")) {
+            s0 = point(tg, "attach_scale", j0);
+            s1 = point(tg, "attach_scale", j1);
         }
         float ls = lerp(s0, s1, t);
         matrix3 Q = qconvert(slerp(quaternion(ortho(X0)), quaternion(ortho(X1)), t));
@@ -715,12 +745,15 @@ if (j0 >= 0) {
         matrix3 Xr0 = point(2, "transform", j0), Xr1 = point(2, "transform", j1);
         matrix3 M = safe_invert(Xr0) * X0 * (1 - t) + safe_invert(Xr1) * X1 * t;
         float w = f@__w;
+        // a falling piece leaves the wood it grew from behind
+        if (fly >= 0 && w < 1 && (point(1, "broken", i@__k0) != fly || point(1, "broken", i@__k1) != fly))
+            w = 1;
         if (w < 1) {
             // the collar: blended with where the parent's wood takes it
             int k0 = i@__k0, k1 = i@__k1;
             float u = f@__u;
-            vector H0 = point(1, "P", k0), H1 = point(1, "P", k1);
-            matrix3 Y0 = point(1, "transform", k0), Y1 = point(1, "transform", k1);
+            vector H0 = point(tg, "P", k0), H1 = point(tg, "P", k1);
+            matrix3 Y0 = point(tg, "transform", k0), Y1 = point(tg, "transform", k1);
             matrix3 Yr0 = point(2, "transform", k0), Yr1 = point(2, "transform", k1);
             vector B = lerp(H0 + v@__q0 * Y0, H1 + v@__q1 * Y1, u);
             matrix3 Mp = safe_invert(Yr0) * Y0 * (1 - u) + safe_invert(Yr1) * Y1 * u;
@@ -1602,6 +1635,385 @@ if (depth > 0) {
 }
 '''
 
+# ---------------------------------------------------------------------------------------------
+# Tree Break
+
+# When each joint breaks (a Python SOP: input 0 the rest skeleton with its links, input 1 the
+# skeleton blown on). That skeleton (the asset's third input, with `stress`) is cooked at every
+# frame from Start Frame up to now, once: its stress and pose are kept in this node's cache, which
+# is dropped when anything upstream changes (or with Reset Cache). A joint breaks at the first
+# frame its stress passes the strength of its wood; what grows from it falls with it, unless it
+# broke off on its own before.
+BREAK_PY = """
+import hashlib
+
+import numpy as np
+
+import hou
+
+node = hou.pwd()
+geo = node.geometry()
+hda = node.parent()
+n = geo.intrinsicValue("pointcount")
+
+
+def upstream():
+    for c in hda.inputConnections():
+        if c.inputIndex() == 2 and c.inputNode() is not None:
+            return c.inputNode(), c.outputIndex()
+    return None, 0
+
+
+def fingerprint():
+    h = hashlib.md5()
+    for nd in hda.inputAncestors():
+        h.update(nd.path().encode())
+        for p in nd.parms():
+            ks = p.keyframes()
+            if ks:
+                for k in ks:
+                    try:
+                        v = k.expression() if k.isExpressionSet() else k.value()
+                    except Exception:
+                        v = None
+                    h.update(repr((k.frame(), v)).encode())
+            else:
+                try:
+                    h.update(repr(p.rawValue()).encode())
+                except Exception:
+                    pass
+    return h.hexdigest()
+
+
+def arrays(g):
+    if g is None or g.intrinsicValue("pointcount") != n:
+        return None
+    st = np.zeros(n, np.float32)
+    if g.findPointAttrib("stress") is not None:
+        st = np.frombuffer(g.pointFloatAttribValuesAsString("stress"), np.float32).copy()
+    P = np.frombuffer(g.pointFloatAttribValuesAsString("P"), np.float32).reshape(n, 3).copy()
+    X = np.frombuffer(g.pointFloatAttribValuesAsString("transform"), np.float32).reshape(n, 9).copy()
+    return st, P, X
+
+
+def put(name, values, default):
+    if geo.findPointAttrib(name) is None:
+        geo.addAttrib(hou.attribType.Point, name, default)
+    geo.setPointFloatAttribValuesFromString(name, np.ascontiguousarray(values, np.float32).tobytes())
+
+
+src, out = upstream()
+start = int(hda.evalParm("start_frame"))
+F = int(np.floor(hou.frame() + 1e-4))
+brk = np.full(n, -1, np.int64)
+tbf = np.full(n, np.inf)
+P0 = np.zeros((n, 3), np.float32)
+P1 = np.zeros((n, 3), np.float32)
+X0 = np.tile(np.eye(3, dtype=np.float32).ravel(), (n, 1))
+X1 = X0.copy()
+cur = arrays(src.geometry(out)) if src is not None and n else None
+if cur is not None and F >= start:
+    key = (src.sessionId(), out, start, n, fingerprint())
+    cache = node.cachedUserData("break")
+    if not cache or cache.get("key") != key:
+        cache = {"key": key, "frames": {}}
+    frames = cache["frames"]
+    if F in frames and not np.allclose(frames[F][0], cur[0], atol=1e-4):
+        cache = {"key": key, "frames": {}}
+        frames = cache["frames"]
+    node.setCachedUserData("break", cache)
+    frames[F] = cur
+    with hou.InterruptableOperation("Tree Break: the stress before this frame", open_interrupt_dialog=True) as op:
+        for f in range(start - 1, F):
+            if f not in frames:
+                a = arrays(src.geometryAtFrame(f, out))
+                frames[f] = a if a is not None else cur
+                op.updateProgress((f - start + 1.0) / max(F - start + 1, 1))
+
+    lev = np.zeros(n)
+    if geo.findPointAttrib("branch_level") is not None:
+        lev = np.array(geo.pointIntAttribValues("branch_level"))
+    rng = np.random.RandomState(int(hda.evalParm("seed")))
+    strength = hda.evalParm("strength") * (1 + hda.evalParm("strength_variation") * rng.uniform(-1, 1, n))
+    dead = np.zeros(n)
+    g = src.geometry(out)
+    if g.findPointAttrib("dead") is not None:
+        dead = np.array(g.pointFloatAttribValues("dead"))
+    strength = strength * (1 - hda.evalParm("dead_weakening") * dead)
+    strength[lev < hda.evalParm("min_level")] = np.inf
+    S = np.stack([frames[f][0] for f in range(start, F + 1)])
+    over = S > strength[None, :]
+    hit = over.any(axis=0)
+    tbf[hit] = start + over.argmax(axis=0)[hit]
+
+    par = np.array(geo.pointIntAttribValues("__parent"))
+    for j in geo.intListAttribValue("__order"):
+        p = par[j]
+        pb = brk[p] if p >= 0 else -1
+        if pb >= 0 and tbf[j] >= tbf[pb]:
+            brk[j] = pb
+        elif tbf[j] <= F:
+            brk[j] = j
+    for j in np.nonzero(brk >= 0)[0]:
+        f0 = int(tbf[brk[j]])
+        P0[j], X0[j] = frames[f0][1][j], frames[f0][2][j]
+        P1[j], X1[j] = frames[f0 - 1][1][j], frames[f0 - 1][2][j]
+
+if geo.findPointAttrib("broken") is None:
+    geo.addAttrib(hou.attribType.Point, "broken", -1)
+geo.setPointIntAttribValuesFromString("broken", brk.astype(np.int32).tobytes())
+tb = np.where(brk >= 0, (np.where(np.isfinite(tbf), tbf, 0)[np.maximum(brk, 0)] - 1) / hou.fps(), -1.0)
+put("break_time", tb, -1.0)
+put("__P0", P0, (0.0, 0.0, 0.0))
+put("__P1", P1, (0.0, 0.0, 0.0))
+put("__X0", X0, (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+put("__X1", X1, (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+if geo.findGlobalAttrib("__fps") is None:
+    geo.addAttrib(hou.attribType.Global, "__fps", 24.0)
+geo.setGlobalAttribValue("__fps", hou.fps())
+"""
+
+# The skeleton now: unbroken joints as blown on (input 1); a broken piece falls from where it was
+# when it broke, with the speed and turn it had then, through air that slows it toward its
+# falling speed and carries it downwind, until it hits the ground (the tree's lowest joint), where
+# it tips over to lie flat.
+FALL_VEX = FUNCS + r"""
+function vector fall_pos(vector c0; vector v0; vector vt; float c; float t) {
+    return c0 + vt * t + (v0 - vt) * (1 - exp(-c * t)) / c;
+}
+function matrix3 fall_rot(vector om; float c; float t) {
+    vector th = om * (1 - exp(-c * t)) / c;
+    float a = length(th);
+    matrix3 R = ident();
+    if (a > 1e-9)
+        R = qconvert(quaternion(a, th / a));
+    return R;
+}
+
+int n = npoints(0);
+int posed = npoints(1) == n;
+float now = @Time;
+int fall = chi("../fall");
+float c = max(chf("../air_drag"), 0.05);
+float spin = chf("../tumble");
+int seed = chi("../seed");
+float fps = detail(0, "__fps");
+vector g = {0, -9.81, 0};
+vector w = {0, 0, 0};
+if (posed && hasdetailattrib(1, "wind_speed")) {
+    float ws = detail(1, "wind_speed");
+    vector wd = detail(1, "wind_dir");
+    w = 0.6 * ws * wd;
+}
+vector vt = g / c + w;
+
+float ground = 1e30;
+int brk[];
+float m[];
+resize(brk, n);
+resize(m, n);
+for (int j = 0; j < n; j++) {
+    vector pr = point(0, "P", j);
+    ground = min(ground, pr.y);
+    brk[j] = point(0, "broken", j);
+    // what a joint weighs: its wood and its leaves
+    float r = point(0, "radius", j);
+    int nx = point(0, "__next", j);
+    float l = 0;
+    if (nx >= 0) {
+        vector pn = point(0, "P", nx);
+        l = distance(pr, pn);
+    }
+    m[j] = 750 * M_PI * r * r * l + 0.15 * point(0, "__leafA", j) + 1e-6;
+}
+int ids[] = argsort(brk);
+
+for (int j = 0; j < n; j++) {
+    vector P = point(posed, "P", j);
+    matrix3 X = point(posed, "transform", j);
+    setpointattrib(0, "P", j, P);
+    setpointattrib(0, "transform", j, X);
+}
+
+int at = 0;
+while (at < n) {
+    int r = brk[ids[at]];
+    int e = at;
+    while (e < n && brk[ids[e]] == r)
+        e++;
+    if (r >= 0) {
+        vector c0 = 0, c1 = 0;
+        float ms = 0;
+        for (int i = at; i < e; i++) {
+            int j = ids[i];
+            vector p0 = point(0, "__P0", j), p1 = point(0, "__P1", j);
+            c0 += p0 * m[j];
+            c1 += p1 * m[j];
+            ms += m[j];
+        }
+        c0 /= ms;
+        c1 /= ms;
+        vector v0 = (c0 - c1) * fps;
+        matrix3 Xa = point(0, "__X0", r), Xb = point(0, "__X1", r);
+        vector om = 0;
+        if (abs(determinant(Xb)) > 1e-12) {
+            vector4 q = quaternion(ortho(invert(Xb) * Xa));
+            float ang = 2 * acos(clamp(q.w, -1.0, 1.0));
+            vector ax = set(q.x, q.y, q.z);
+            if (ang > M_PI)
+                ang -= 2 * M_PI;
+            if (length(ax) > 1e-9)
+                om = normalize(ax) * ang * fps;
+        }
+        vector ra = vector(random(set(r, seed, 3.7))) * 2 - 1;
+        if (length(ra) > 1e-6)
+            om += normalize(ra) * spin * (0.5 + random(set(r, seed, 9.1)));
+        float tt = fall ? max(now - point(0, "break_time", r), 0.0) : 0.0;
+
+        // the lowest the piece comes at time t
+        float low0 = 1e30;
+        for (int i = at; i < e; i++) {
+            vector p0 = point(0, "__P0", ids[i]);
+            low0 = min(low0, p0.y);
+        }
+        float gr = min(ground, low0 - 1e-4);
+        float tc = tt;
+        float tp = 0;
+        for (int k = 1; k <= 48 && tt > 0; k++) {
+            float t = tt * k / 48.0;
+            vector x = fall_pos(c0, v0, vt, c, t);
+            matrix3 R = fall_rot(om, c, t);
+            float low = 1e30;
+            for (int i = at; i < e; i++) {
+                vector p0 = point(0, "__P0", ids[i]);
+                low = min(low, (x + (p0 - c0) * R).y);
+            }
+            if (low < gr) {
+                float a = tp, b = t;
+                for (int h = 0; h < 10; h++) {
+                    float mid = 0.5 * (a + b);
+                    vector xm = fall_pos(c0, v0, vt, c, mid);
+                    matrix3 Rm = fall_rot(om, c, mid);
+                    float lm = 1e30;
+                    for (int i = at; i < e; i++) {
+                        vector p0 = point(0, "__P0", ids[i]);
+                        lm = min(lm, (xm + (p0 - c0) * Rm).y);
+                    }
+                    if (lm < gr)
+                        b = mid;
+                    else
+                        a = mid;
+                }
+                tc = a;
+                break;
+            }
+            tp = t;
+        }
+        vector x = fall_pos(c0, v0, vt, c, tc);
+        matrix3 R = fall_rot(om, c, tc);
+        // on the ground: it tips over about where it touched, until it lies flat
+        matrix3 T = ident();
+        vector pc = x;
+        if (tc < tt) {
+            float low = 1e30;
+            for (int i = at; i < e; i++) {
+                vector p0 = point(0, "__P0", ids[i]);
+                vector q = x + (p0 - c0) * R;
+                if (q.y < low) {
+                    low = q.y;
+                    pc = q;
+                }
+            }
+            vector d = x - pc;
+            vector flat = set(d.x, 0, d.z);
+            if (length(d) > 1e-6 && length(flat) > 1e-6) {
+                float s = smooth(0.0, 0.6, tt - tc);
+                matrix3 Dm = dihedral(normalize(d), normalize(flat));
+                vector4 qa = {0, 0, 0, 1};
+                vector4 qb = quaternion(Dm);
+                T = qconvert(slerp(qa, qb, s));
+            }
+        }
+        float low = 1e30;
+        for (int i = at; i < e; i++) {
+            vector p0 = point(0, "__P0", ids[i]);
+            vector q = pc + (x + (p0 - c0) * R - pc) * T;
+            low = min(low, q.y);
+        }
+        vector lift = set(0, tc < tt ? max(gr - low, 0.0) : 0.0, 0);
+        for (int i = at; i < e; i++) {
+            int j = ids[i];
+            vector p0 = point(0, "__P0", j);
+            matrix3 X0 = point(0, "__X0", j);
+            setpointattrib(0, "P", j, pc + (x + (p0 - c0) * R - pc) * T + lift);
+            setpointattrib(0, "transform", j, X0 * R * T);
+        }
+    }
+    at = e;
+}
+for (int j = 0; j < n; j++) {
+    if (posed)
+        foreach (string an; {"attach_scale", "birth", "age", "light", "dead", "stress"})
+            if (haspointattrib(1, an)) {
+                float v = point(1, an, j);
+                setpointattrib(0, an, j, v);
+            }
+}
+if (posed)
+    foreach (string an; {"wind_flutter", "wind_time", "wind_speed"})
+        if (hasdetailattrib(1, an)) {
+            float v = detail(1, an);
+            setdetailattrib(0, an, v);
+        }
+if (posed && hasdetailattrib(1, "wind_dir")) {
+    vector wd = detail(1, "wind_dir");
+    setdetailattrib(0, "wind_dir", wd);
+}
+"""
+
+# The mesh breaks where its joints do: each point goes with the piece of the joint it follows,
+# and a polygon goes with the piece most of its points go with (a ring across the break, half and
+# half, stays with the tree); its other points split off.
+FLY_POINT_VEX = r"""
+int j0 = i@__j0;
+int f = -1;
+if (j0 >= 0)
+    f = point(1, "broken", j0);
+i@__fly = f;
+"""
+
+FLY_PRIM_VEX = r"""
+int pts[] = primpoints(0, @primnum);
+int fs[];
+foreach (int p; pts) {
+    int q = point(0, "__fly", p);
+    append(fs, q);
+}
+int f = -1, best = 0;
+foreach (int a; fs) {
+    int c = 0;
+    foreach (int b; fs)
+        c += a == b;
+    if (c > best || (c == best && a < f)) {
+        best = c;
+        f = a;
+    }
+}
+for (int k = 0; k < len(pts); k++)
+    setvertexattrib(0, "__fv", -1, vertexindex(0, @primnum, k), f);
+"""
+
+FLY_BACK_VEX = r"""
+int vs[] = pointvertices(0, @ptnum);
+if (len(vs) > 0)
+    i@__fly = vertex(0, "__fv", vs[0]);
+"""
+
+BREAK_CHECK_VEX = r"""
+int n = npoints(1);
+i@__err = n == 0 ? 1 : (npoints(2) != n ? 2 : 0);
+"""
+
 # Input 0: the mesh, 1: the rest skeleton, 2: the skeleton to blow on (may be empty).
 WIND_CHECK_VEX = r'''
 int n = npoints(1);
@@ -1903,7 +2315,79 @@ Rigid Group:
     the leaf area that weighs and holds snow.
 """
 
+HELP_BREAK = """= Hassan Tree Break =
+
+#type: node
+#context: sop
+#internal: hassan::tree_break
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, kinefx, wind, break, storm
+
+\"\"\"Breaks the branches of a SideFX Labs tree where the wind (or snow) bends them past what their wood can take, and lets them fall.\"\"\"
+
+Connect the Labs tree's *Mesh Output* to the first input, its skeleton ([Hassan Tree Skeleton|Node:sop/hassan--tree_skeleton]) to the second, and a skeleton that carries `stress` to the third: the second output of [Hassan Tree Wind|Node:sop/hassan--tree_wind] (in a storm) or of [Hassan Tree Weight|Node:sop/hassan--tree_weight] (under snow), or Weight's through Wind. The first output is the tree with its broken branches falling, the second the skeleton.
+
+A joint breaks at the first frame its bending stress passes the strength of its wood (green wood about 30 to 50 MPa, less where Tree Growth's `dead` says the branch has died); everything that grows from it breaks off with it, unless it broke off on its own before.
+
+To know when, the third input is cooked at every frame from *Start Frame* up to the frame shown, once: its stress and pose are kept in the node's cache, so playing forward costs one frame at a time, and the first frame you show far from the start takes a while. The cache is dropped when anything upstream changes; *Reset Cache* drops it by hand (e.g. after changing something the node cannot see, like a channel reference).
+
+A broken piece falls from where it was when it broke, with the speed and turn it had then and a tumble of its own, through air that slows it toward its falling speed and carries it downwind (Tree Wind's wind); where it hits the ground (the tree's lowest joint) it tips over to lie flat. Turn *Fall* off to keep pieces where they broke, e.g. to simulate them yourself: the mesh carries `broken` (the piece, -1 for the standing tree) and `break_time` (seconds).
+
+The tree that stands does not know its branches are gone: it keeps moving as the third input says. The mesh splits where it breaks, so its point count changes on the frames something breaks.
+
+@inputs
+
+Labs Mesh Output:
+    The tree's mesh (first output of the last Labs tree node).
+Rest Skeleton:
+    The skeleton made from the tree (Hassan Tree Skeleton).
+Skeleton with Stress:
+    The same skeleton moved, with `stress` (Tree Wind's or Tree Weight's second output).
+
+@outputs
+
+Broken Tree:
+    The mesh, with the broken branches falling.
+Broken Skeleton:
+    The skeleton, with `broken` and `break_time` on its joints.
+
+@parameters
+
+Strength:
+    The bending stress the wood takes before it breaks, in MPa (green wood 30 to 50).
+Strength Variation:
+    How much it differs from joint to joint (knots, cracks): weak spots break first.
+Dead Weakening:
+    How much weaker dead wood (Tree Growth's `dead`) is: 0.7 takes 70% off.
+Min Level:
+    The lowest branch level that can break: 1 keeps the trunk standing, 0 lets it snap too.
+Start Frame:
+    The frame from which stress counts.
+Fall:
+    Broken pieces fall; off keeps them where they broke.
+Air Drag:
+    How fast air slows a falling piece (1/s): leafy branches drift, bare wood drops.
+Tumble:
+    How fast a piece turns over on its own as it falls (radians per second).
+Seed:
+    Another set of weak spots and tumbles.
+Reset Cache:
+    Drop the stress kept from earlier frames.
+Rigid Group:
+    Primitives that move as a whole (the Leaf Generator puts its cards in leaf).
+"""
+
 MODULE = "import hou\n"
+
+BREAK_MODULE = """import hou
+
+
+def reset_cache(node):
+    state = node.node("break_state")
+    if state is not None and state.cachedUserData("break") is not None:
+        state.destroyCachedUserData("break")
+    node.cook(force=True)
+"""
 
 
 def _wrangle(sub, name, cls, code, *inputs):
@@ -1945,9 +2429,10 @@ def _links(sub, rest):
     return _wrangle(sub, "rest_order", "detail", ORDER_VEX, links)
 
 
-def _deform_net(sub, mesh, rest_links, target):
+def _deform_net(sub, mesh, rest_links, target, attached=None):
     """The Tree Deform network: `mesh` moved from `rest_links` (the rest skeleton with its
-    links) to `target`. Returns the deformed mesh."""
+    links) to `target`. Returns the deformed mesh. With `attached` (Tree Break), `target` carries
+    `broken` pieces: the mesh is split between them, and what stays follows `attached`."""
     owner = _wrangle(sub, "crossing_owner", "primitive", OWNER_VEX, mesh)
     split = sub.createNode("splitpoints", "crossing_split")
     split.parm("useattrib").set(1)
@@ -1961,7 +2446,19 @@ def _deform_net(sub, mesh, rest_links, target):
     bind = _wrangle(sub, "bind", "point", BIND_VEX, anchor, rest_links)
     aim = _wrangle(sub, "target_aim", "detail", AIM_VEX, target, rest_links)
     attach = _wrangle(sub, "target_attach", "detail", ATTACH_VEX, aim, rest_links)
-    deform = _wrangle(sub, "deform", "point", DEFORM_VEX, bind, attach, rest_links)
+    whole = None
+    if attached is not None:
+        fly = _wrangle(sub, "break_fly", "point", FLY_POINT_VEX, bind, target)
+        flyp = _wrangle(sub, "break_fly_prims", "primitive", FLY_PRIM_VEX, fly)
+        cut = sub.createNode("splitpoints", "break_split")
+        cut.parm("useattrib").set(1)
+        cut.parm("attribname").set("__fv")
+        cut.parm("tol").set(0.5)
+        cut.setInput(0, flyp)
+        bind = _wrangle(sub, "break_fly_points", "point", FLY_BACK_VEX, cut)
+        aim0 = _wrangle(sub, "whole_aim", "detail", AIM_VEX, attached, rest_links)
+        whole = _wrangle(sub, "whole_attach", "detail", ATTACH_VEX, aim0, rest_links)
+    deform = _wrangle(sub, "deform", "point", DEFORM_VEX, bind, attach, rest_links, whole)
     normals = _wrangle(sub, "deform_vertex_n", "vertex", VERTEX_N_VEX, deform)
     packed = _wrangle(sub, "deform_packed", "primitive", PACKED_VEX, normals)
     return _clean(sub, "deform_clean", packed)
@@ -2188,10 +2685,70 @@ def build_weight(geo) -> str:
     return path
 
 
+def build_break(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_tree_break")
+    mesh, rest, posed = sub.indirectInputs()[:3]
+    links = _links(sub, rest)
+    area = _wrangle(sub, "leaf_area", "detail", LEAF_AREA_VEX, links, links, mesh)
+    state = sub.createNode("python", "break_state")
+    state.parm("python").set(BREAK_PY.strip() + "\n")
+    state.setInput(0, area)
+    state.setInput(1, posed)
+    fall = _wrangle(sub, "fall", "detail", FALL_VEX, state, posed)
+    result = _deform_net(sub, mesh, links, fall, attached=posed)
+    check = _wrangle(sub, "check", "detail", BREAK_CHECK_VEX, mesh, rest, posed)
+    err = _error(sub, "needs_skeleton", result, check, [
+        "Connect the tree's skeleton (Hassan Tree Skeleton) to the second input.",
+        "Connect a skeleton with stress to the third input (Tree Wind's or Tree Weight's second "
+        "output, the same joints)."])
+    sub.createNode("output", "output0").setInput(0, err)
+    broken = sub.createNode("attribdelete", "broken_skeleton")
+    for p in ("ptdel", "dtldel"):
+        broken.parm(p).set("__*")
+    broken.setInput(0, fall)
+    out1 = sub.createNode("output", "output1")
+    out1.parm("outputidx").set(1)
+    out1.setInput(0, broken)
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(_float("strength", "Strength", 40, 5, 100,
+                        "The bending stress the wood takes before it breaks, in MPa (green wood 30 "
+                        "to 50)."))
+    parms.append(_float("strength_variation", "Strength Variation", 0.3, 0, 1,
+                        "How much it differs from joint to joint (knots, cracks): weak spots break "
+                        "first.", strict=True))
+    parms.append(_float("dead_weakening", "Dead Weakening", 0.7, 0, 1,
+                        "How much weaker dead wood (Tree Growth's dead) is.", strict=True))
+    parms.append(_p(hou.IntParmTemplate, "min_level", "Min Level", 1, default_value=(1,), min=0,
+                    max=4, help="The lowest branch level that can break: 1 keeps the trunk "
+                    "standing, 0 lets it snap too."))
+    parms.append(_p(hou.IntParmTemplate, "start_frame", "Start Frame", 1, default_value=(1,),
+                    min=0, max=240, min_is_strict=False,
+                    help="The frame from which stress counts."))
+    parms.append(_p(hou.ToggleParmTemplate, "fall", "Fall", default_value=True,
+                    help="Broken pieces fall; off keeps them where they broke."))
+    parms.append(_float("air_drag", "Air Drag", 0.6, 0.05, 3,
+                        "How fast air slows a falling piece (1/s).", disable_when="{ fall == 0 }"))
+    parms.append(_float("tumble", "Tumble", 1, 0, 6,
+                        "How fast a piece turns over on its own as it falls (radians per second).",
+                        disable_when="{ fall == 0 }"))
+    parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
+                    help="Another set of weak spots and tumbles."))
+    parms.append(_button("reset_cache", "Reset Cache", "reset_cache",
+                         "Drop the stress kept from earlier frames."))
+    parms.append(_leaf_group())
+    path = _asset(sub, "hassan::tree_break", "hassan_tree_break.hda", "Hassan Tree Break",
+                  "SOP_kinefx-jointdeform", parms, BREAK_MODULE, HELP_BREAK, inputs=(3, 3))
+    _labels(path, "hassan::tree_break", ["Labs Mesh Output", "Rest Skeleton", "Skeleton with Stress"],
+            ["Broken Tree", "Broken Skeleton"])
+    return path
+
+
 def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
     paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo),
-             build_weight(geo)]
+             build_weight(geo), build_break(geo)]
     geo.destroy()
     return paths
 
