@@ -117,6 +117,8 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
     the thick roots near the trunk heaving out of the ground
   - **Forest Wind** blows one wind through a tree copied onto points: the gusts of one turbulent
     air swept over the ground, so neighbours sway together and a gust runs from tree to tree
+  - **Tree Export** makes the tree a KineFX character (captured mesh, capture pose, animated pose,
+    weights exactly Tree Deform's binding) and saves it as FBX; for USD, SOP Character Import
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -536,6 +538,8 @@ MIT
     둘러싼 주근, 선택적인 곧은뿌리, 파이프 모델 굵기, 줄기 근처 굵은 뿌리가 땅 위로 드러나는 모습까지
   - **Forest Wind**는 포인트에 복사한 나무들에 하나의 바람을 붑니다. 지면 위를 흐르는 하나의 난류 돌풍이라
     이웃한 나무는 함께 흔들리고 돌풍이 나무에서 나무로 지나갑니다
+  - **Tree Export**는 나무를 KineFX 캐릭터(캡처 메쉬, 캡처 포즈, 애니메이션 포즈, 가중치는 Tree Deform 바인딩과
+    동일)로 만들고 FBX로 저장합니다. USD는 SOP Character Import로 연결하세요
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다

@@ -10,6 +10,7 @@
     otls/hassan_tree_prune.hda     "Hassan Tree Prune"    (hassan::tree_prune)
     otls/hassan_tree_roots.hda     "Hassan Tree Roots"    (hassan::tree_roots)
     otls/hassan_forest_wind.hda    "Hassan Forest Wind"   (hassan::forest_wind)
+    otls/hassan_tree_export.hda    "Hassan Tree Export"   (hassan::tree_export)
 
     hython tools/build_hassan_tree.py
 
@@ -2186,6 +2187,94 @@ i@__err = n == 0 ? 1 : (npoints(2) > 0 && npoints(2) != n ? 2 : 0);
 """
 
 # ---------------------------------------------------------------------------------------------
+# Tree Export
+
+# The binding as KineFX capture weights: Tree Deform moves a point of wood by its two joints
+# (1 - t, t), and a collar point also by the two joints of the parent's wood there (1 - w of it):
+# that is linear blend skinning, so the weights are exact. A leaf card follows the two joints of
+# its anchor the same way (slerped in Tree Deform, blended here: the same for joints that turn
+# alike, as neighbours do). A point bound to nothing follows the first joint.
+EXPORT_CAPTURE_VEX = r"""
+function void add_weight(int idx[]; float w[]; int j; float v) {
+    if (j < 0 || v <= 1e-6)
+        return;
+    int k = find(idx, j);
+    if (k >= 0)
+        w[k] += v;
+    else {
+        append(idx, j);
+        append(w, v);
+    }
+}
+
+int idx[];
+float w[];
+int j0 = i@__j0;
+if (j0 < 0) {
+    int order[] = detail(1, "__order");
+    add_weight(idx, w, order[0], 1);
+} else {
+    float t = f@__t, wb = i@__rigid ? 1.0 : f@__w;
+    add_weight(idx, w, j0, wb * (1 - t));
+    add_weight(idx, w, i@__j1, wb * t);
+    if (wb < 1) {
+        float u = f@__u;
+        add_weight(idx, w, i@__k0, (1 - wb) * (1 - u));
+        add_weight(idx, w, i@__k1, (1 - wb) * u);
+    }
+}
+i[]@boneCapture_index = idx;
+f[]@boneCapture_data = w;
+"""
+
+# The capture pose on the mesh: each joint's name and the inverse of its rest transform.
+EXPORT_PCAPT_VEX = r"""
+string paths[];
+float data[];
+for (int j = 0; j < npoints(1); j++) {
+    append(paths, sprintf("joint%d", j));
+    matrix3 X = point(1, "transform", j);
+    vector P = point(1, "P", j);
+    matrix m = matrix(X);
+    translate(m, P);
+    matrix mi = invert(m);
+    matrix ms[] = array(mi);
+    float f[] = serialize(ms);
+    append(data, f);
+    float region[] = {1, 1, 1, 1};
+    append(data, region);
+}
+s[]@boneCapture_pCaptPath = paths;
+f[]@boneCapture_pCaptData = data;
+s@pCaptSkelRoot = "";
+f@pCaptFrame = 0;
+"""
+
+# KineFX reads the capture pose as 20 floats a joint (the inverse rest transform, then the capture
+# region): the attribute's tuple size says so, which VEX cannot set.
+EXPORT_TUPLE_PY = """
+node = hou.pwd()
+geo = node.geometry()
+data = geo.attribValue("boneCapture_pCaptData")
+geo.findGlobalAttrib("boneCapture_pCaptData").destroy()
+geo.addArrayAttrib(hou.attribType.Global, "boneCapture_pCaptData", hou.attribData.Float, 20)
+geo.setGlobalAttribValue("boneCapture_pCaptData", data)
+"""
+
+# A KineFX skeleton from the tree's joints (input 1: the rest skeleton with its links): every joint
+# named, joined to its parent by a two-point line.
+EXPORT_SKELETON_VEX = r"""
+for (int pr = nprimitives(0) - 1; pr >= 0; pr--)
+    removeprim(0, pr, 0);
+for (int j = 0; j < npoints(0); j++) {
+    setpointattrib(0, "name", j, sprintf("joint%d", j));
+    int p = point(1, "__parent", j);
+    if (p >= 0)
+        addprim(0, "polyline", p, j);
+}
+"""
+
+# ---------------------------------------------------------------------------------------------
 # Forest Wind
 
 # Each tree point: how it is turned about Y (its orient, or a random turn), and its number.
@@ -3218,7 +3307,53 @@ Rigid Group:
     Primitives that move as a whole.
 """
 
+HELP_EXPORT = """= Hassan Tree Export =
+
+#type: node
+#context: sop
+#internal: hassan::tree_export
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, export, fbx, usd, kinefx
+
+\"\"\"A SideFX Labs tree as a KineFX character, for FBX and USD.\"\"\"
+
+Connect the tree as for [Hassan Tree Deform|Node:sop/hassan--tree_deform]: its mesh, the rest skeleton, and the skeleton that moves it (Tree Wind's or Tree Weight's second output, a pose). The outputs are the three streams of a KineFX character:
+
+# *Captured Mesh*: the tree with `boneCapture` weights, bound to the joints the way Tree Deform binds it (primitives without a `name` are named `tree`).
+# *Capture Pose*: the rest skeleton, every joint named and joined to its parent.
+# *Animated Pose*: the moving skeleton.
+
+[Joint Deform|Node:sop/kinefx--jointdeform] (or Bone Deform) on the three moves the tree the way Tree Deform does: the wood exactly (Tree Deform's binding is linear blend skinning), leaf cards blended between their two joints instead of turned as a whole, without the leaves' flutter.
+
+*Save FBX* writes the frame range to an FBX file (ROP FBX Character Output), for game engines and other programs. For USD, connect the three outputs to a [SOP Character Import|Node:lop/kinefx--sopcharacterimport] LOP (a UsdSkel character).
+
+What is not a skeleton's motion stays out: Tree Growth's growing leaves and wood, Tree Break's falling pieces and Tree Season's falling leaves (cache those as geometry).
+
+@parameters
+
+FBX File:
+    Where Save FBX writes.
+Start/End:
+    The frames Save FBX writes.
+Save FBX:
+    Writes the tree and its motion over Start/End to the FBX file.
+Rigid Group:
+    Primitives that move as a whole (leaf cards).
+"""
+
 MODULE = "import hou\n"
+
+EXPORT_MODULE = """import hou
+
+
+def save_fbx(node):
+    rop = node.node("fbx")
+    rop.parm("execute").pressButton()
+    if rop.errors():
+        raise hou.Error("FBX not saved: " + " ".join(rop.errors()))
+    from hassan_hou import messages
+    messages.status("FBX saved: " + rop.parm("outputfilepath").eval(), node.type().description())
+"""
 
 BREAK_MODULE = """import hou
 
@@ -3712,6 +3847,66 @@ def build_prune(geo) -> str:
     return path
 
 
+def build_export(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_tree_export")
+    mesh, rest, posed = sub.indirectInputs()[:3]
+    links = _links(sub, rest)
+    bind = _bind_net(sub, mesh, links)
+    weights = _wrangle(sub, "capture_weights", "point", EXPORT_CAPTURE_VEX, bind, links)
+    pcapt = _wrangle(sub, "capture_pose_data", "detail", EXPORT_PCAPT_VEX, weights, links)
+    tup = sub.createNode("python", "capture_pose_tuples")
+    tup.parm("python").set(EXPORT_TUPLE_PY.strip() + "\n")
+    tup.setInput(0, pcapt)
+    pack = sub.createNode("captureattribpack", "capture_pack")
+    pack.setInput(0, tup)
+    named = _wrangle(sub, "mesh_name", "primitive", 'if (s@name == "")\n    s@name = "tree";', pack)
+    captured = _clean(sub, "captured_clean", named)
+    rest_k = _clean(sub, "capture_pose_clean",
+                    _wrangle(sub, "capture_pose", "detail", EXPORT_SKELETON_VEX, links, links))
+    aim = _wrangle(sub, "target_aim", "detail", AIM_VEX, posed, links)
+    attach = _wrangle(sub, "target_attach", "detail", ATTACH_VEX, aim, links)
+    anim_k = _clean(sub, "animated_pose_clean",
+                    _wrangle(sub, "animated_pose", "detail", EXPORT_SKELETON_VEX, attach, links))
+    check = _wrangle(sub, "check", "detail", WIND_CHECK_VEX, mesh, rest, posed)
+    err = _error(sub, "needs_skeleton", captured, check, [
+        "Connect the tree's skeleton (Hassan Tree Skeleton) to the second input.",
+        "The third input needs the same skeleton (the same joints, e.g. Tree Wind's second "
+        "output)."])
+    outs = []
+    for i, (name, node) in enumerate((("captured_mesh", err), ("capture_pose_out", rest_k),
+                                      ("animated_pose_out", anim_k))):
+        o = sub.createNode("output", name)
+        o.parm("outputidx").set(i)
+        o.setInput(0, node)
+        outs.append(o)
+    rop = sub.createNode("kinefx::rop_fbxcharacteroutput", "fbx")
+    rop.parm("skingeosop").set("../" + outs[0].name())
+    rop.parm("captureposesop").set("../" + outs[1].name())
+    rop.parm("animatedposesop").set("../" + outs[2].name())
+    rop.parm("outputfilepath").setExpression('chs("../fbx_file")', hou.exprLanguage.Hscript)
+    rop.parm("cliprangemode").set(1)
+    rop.parm("f1").setExpression('ch("../f1")')
+    rop.parm("f2").setExpression('ch("../f2")')
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(hou.StringParmTemplate("fbx_file", "FBX File", 1, default_value=("$HIP/fbx/$OS.fbx",),
+                                        string_type=hou.stringParmType.FileReference,
+                                        file_type=hou.fileType.Any, help="Where Save FBX writes."))
+    parms.append(hou.FloatParmTemplate("f", "Start/End", 2, default_value=(1, 240),
+                                       default_expression=("$FSTART", "$FEND"),
+                                       naming_scheme=hou.parmNamingScheme.Base1,
+                                       help="The frames Save FBX writes."))
+    parms.append(_button("save_fbx", "Save FBX", "save_fbx",
+                         "Writes the tree and its motion over Start/End to the FBX file."))
+    parms.append(_leaf_group())
+    path = _asset(sub, "hassan::tree_export", "hassan_tree_export.hda", "Hassan Tree Export",
+                  "SOP_kinefx-jointdeform", parms, EXPORT_MODULE, HELP_EXPORT, inputs=(3, 3))
+    _labels(path, "hassan::tree_export", ["Labs Mesh Output", "Rest Skeleton", "Skeleton to Export"],
+            ["Captured Mesh", "Capture Pose", "Animated Pose"])
+    return path
+
+
 def build_forest(geo) -> str:
     sub = geo.createNode("subnet", "hassan_forest_wind")
     mesh, rest, spots, posed = sub.indirectInputs()[:4]
@@ -3862,7 +4057,7 @@ def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
     paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo),
              build_weight(geo), build_break(geo), build_season(geo),
-             build_prune(geo), build_roots(geo), build_forest(geo)]
+             build_prune(geo), build_roots(geo), build_forest(geo), build_export(geo)]
     geo.destroy()
     return paths
 
