@@ -4,6 +4,7 @@
     otls/hassan_tree_deform.hda    "Hassan Tree Deform"   (hassan::tree_deform)
     otls/hassan_tree_growth.hda    "Hassan Tree Growth"   (hassan::tree_growth)
     otls/hassan_tree_wind.hda      "Hassan Tree Wind"     (hassan::tree_wind)
+    otls/hassan_tree_weight.hda    "Hassan Tree Weight"   (hassan::tree_weight)
 
     hython tools/build_hassan_tree.py
 
@@ -669,6 +670,13 @@ int j0 = i@__j0;
 if (j0 >= 0) {
     int j1 = i@__j1;
     float t = f@__t;
+    // Tree Growth's attributes, from the joints the point follows
+    foreach (string an; {"birth", "age", "light", "dead"}) {
+        if (haspointattrib(1, an)) {
+            float a0 = point(1, an, j0), a1 = point(1, an, j1);
+            setpointattrib(0, an, @ptnum, lerp(a0, a1, t));
+        }
+    }
     vector G0 = point(1, "P", j0), G1 = point(1, "P", j1);
     matrix3 X0 = point(1, "transform", j0), X1 = point(1, "transform", j1);
     vector A = lerp(G0 + v@__o0 * X0, G1 + v@__o1 * X1, t);
@@ -828,10 +836,87 @@ if (len(vs) > 0 && haspointattrib(0, "branchID")) {
 }
 '''
 
+# Light from the sky at each of `pos` through the leaf (and wood) area `area` around them: the
+# area is binned into cells, and each point looks up through a cone of cells above it (as in the
+# shadow-propagation tree models); the area it sees, spread over each layer, is a leaf area index,
+# and the light that gets through is exp(-0.5 LAI) (Beer-Lambert). Each layer is summed in one
+# step from its prefix sums.
+LIGHT_FUNCS = r'''
+function float[] sky_light(vector pos[]; float area[]) {
+    int n = len(pos);
+    float out[];
+    resize(out, n);
+    vector lo = {1e30, 1e30, 1e30}, hi = {-1e30, -1e30, -1e30};
+    for (int i = 0; i < n; i++) {
+        lo = min(lo, pos[i]);
+        hi = max(hi, pos[i]);
+        out[i] = 1;
+    }
+    vector ext = hi - lo;
+    float cell = max(max(ext.x, ext.y), ext.z) / 24.0;
+    if (n == 0 || cell <= 1e-9)
+        return out;
+    int nx = int(ext.x / cell) + 1, ny = int(ext.y / cell) + 1, nz = int(ext.z / cell) + 1;
+    int sx = nx + 1, sz = nz + 1;
+    float grid[];
+    resize(grid, nx * ny * nz);
+    for (int i = 0; i < n; i++) {
+        vector c = (pos[i] - lo) / cell;
+        int ix = min(int(c.x), nx - 1), iy = min(int(c.y), ny - 1), iz = min(int(c.z), nz - 1);
+        grid[(iy * nz + iz) * nx + ix] += area[i];
+    }
+    // prefix sums of each layer: ps[y][z + 1][x + 1] = sum over x' <= x, z' <= z
+    float ps[];
+    resize(ps, ny * sz * sx);
+    for (int y = 0; y < ny; y++)
+        for (int z = 0; z < nz; z++)
+            for (int x = 0; x < nx; x++)
+                ps[(y * sz + z + 1) * sx + x + 1] = grid[(y * nz + z) * nx + x]
+                    + ps[(y * sz + z) * sx + x + 1] + ps[(y * sz + z + 1) * sx + x]
+                    - ps[(y * sz + z) * sx + x];
+    float ca = cell * cell;
+    for (int i = 0; i < n; i++) {
+        vector c = (pos[i] - lo) / cell;
+        int ix = min(int(c.x), nx - 1), iy = min(int(c.y), ny - 1), iz = min(int(c.z), nz - 1);
+        float lai = 0;
+        for (int q = 1; iy + q < ny; q++) {
+            int w = int(floor(q * 0.6));
+            int x0 = max(ix - w, 0), x1 = min(ix + w, nx - 1);
+            int z0 = max(iz - w, 0), z1 = min(iz + w, nz - 1);
+            int y = iy + q;
+            float sum = ps[(y * sz + z1 + 1) * sx + x1 + 1] - ps[(y * sz + z0) * sx + x1 + 1]
+                      - ps[(y * sz + z1 + 1) * sx + x0] + ps[(y * sz + z0) * sx + x0];
+            lai += sum / ((2 * w + 1) * (2 * w + 1) * ca);
+        }
+        out[i] = exp(-0.5 * lai);
+    }
+    return out;
+}
+
+// The area that shades on the finished tree: each joint's leaves and its segment of wood seen
+// from the side.
+function float[] shading_area(int geo; float la[]) {
+    int n = npoints(geo);
+    float a[];
+    resize(a, n);
+    for (int j = 0; j < n; j++) {
+        int nx = point(geo, "__next", j);
+        float r = point(geo, "radius", j);
+        float l = 0;
+        if (nx >= 0) {
+            vector pa = point(geo, "P", j), pb = point(geo, "P", nx);
+            l = distance(pa, pb);
+        }
+        a[j] = la[j] + 2 * r * l;
+    }
+    return a;
+}
+'''
+
 # Input 0: the rest skeleton with its links. When each joint is reached, in tree time: a shoot
 # lengthens at its own speed (thinner shoots slower, Apical Dominance), a branch starts from its
 # bud once its parent's tip has passed it and the bud has waited (Bud Delay).
-TIMING_VEX = r'''
+TIMING_VEX = LIGHT_FUNCS + r'''
 int n = npoints(0);
 float dom = chf("../dominance"), bud = chf("../bud_delay"), var = chf("../delay_variation");
 int seed = chi("../seed");
@@ -861,6 +946,18 @@ for (int i = 0; i < n; i++) {
 }
 trunk /= max(trunks, 1);
 
+// Light on the finished tree: shaded shoots get fewer resources and grow slower (Light).
+float infl = chf("../light_influence");
+vector pos[];
+float la[];
+resize(pos, n);
+resize(la, n);
+for (int i = 0; i < n; i++) {
+    pos[i] = point(0, "P", i);
+    la[i] = point(0, "__leafA", i);
+}
+float lit[] = sky_light(pos, shading_area(0, la));
+
 float birth[];
 resize(birth, n);
 foreach (int j; order) {
@@ -876,7 +973,7 @@ foreach (int j; order) {
     // A shoot's speed comes from the radius at its base.
     int base = findattribval(0, "point", "branchID", bp);
     float rb = point(0, "radius", base);
-    float speed = pow(max(rb / rmax, 1e-3), dom);
+    float speed = pow(max(rb / rmax, 1e-3), dom) * lerp(1.0, max(lit[p], 0.05), infl);
     birth[j] = birth[p] + len / speed;
     if (bj != bp && lj > 0) {
         float rr = rand(set(bj, seed, 7.31));
@@ -920,7 +1017,7 @@ f@__rtip = rt;
 # The skeleton at the Growth time: joints not reached yet wait at the growing tip with no
 # thickness (the tip is a cone), reached wood has the thickness the pipe model gives it for the
 # shoots it carries by then, leaves and joint-less branches unfold after their joint is reached.
-POSE_VEX = r'''
+POSE_VEX = LIGHT_FUNCS + r'''
 int n = npoints(0);
 float T = detail(0, "__T"), trunk = detail(0, "__trunk");
 float tau = chf("../leaf_unfold") * T;
@@ -954,6 +1051,9 @@ for (int q = len(order) - 1; q >= 0; q--) {
 
 float eps = 1e-3 * trunk;
 float start = smooth(0.0, 0.01 * T, t);
+float rad[], asc[];
+resize(rad, n);
+resize(asc, n);
 for (int j = 0; j < n; j++) {
     float bj = point(0, "__birth", j);
     float R = point(0, "radius", j), rtip = point(0, "__rtip", j), af = point(0, "__afinal", j);
@@ -969,10 +1069,68 @@ for (int j = 0; j < n; j++) {
     setpointattrib(0, "P", j, G[j]);
     setpointattrib(0, "transform", j, S * X);
     setpointattrib(0, "radius", j, R * s);
+    rad[j] = R * s;
     float unfold = t >= bj ? 1.0 : 0.0;
     if (tau > 0)
         unfold = smooth(0.0, 1.0, (t - bj) / tau);
-    setpointattrib(0, "attach_scale", j, unfold * start);
+    asc[j] = unfold * start;
+    setpointattrib(0, "attach_scale", j, asc[j]);
+    // when the joint is reached, as a Growth value, and how long ago
+    float tb = bj / (T + tau);
+    setpointattrib(0, "birth", j, tb);
+    setpointattrib(0, "age", j, max(chf("../growth") - tb, 0.0));
+}
+
+// The light now, through the leaves and wood that are out by now, where they will stand (so the
+// shade only deepens as the tree grows). A branch dies when even the best lit part of it and of
+// all it carries has fallen too deep in the shade of the crown above (Self Pruning): it sheds its
+// leaves and stays a bare snag, with everything that grows from it. The trunk never dies.
+vector rp[];
+float lav[];
+resize(rp, n);
+resize(lav, n);
+for (int j = 0; j < n; j++) {
+    rp[j] = point(0, "P", j);
+    int nx = point(0, "__next", j);
+    float l = 0;
+    if (nx >= 0) {
+        vector pn = point(0, "P", nx);
+        l = distance(rp[j], pn);
+    }
+    lav[j] = point(0, "__leafA", j) * asc[j] * asc[j] + 2 * rad[j] * l;
+}
+float litn[] = sky_light(rp, lav);
+float prune = chf("../self_pruning");
+float best[], dead[];
+resize(best, n);
+resize(dead, n);
+for (int j = 0; j < n; j++) {
+    float bj = point(0, "__birth", j);
+    best[j] = t >= bj ? litn[j] : 0.0;
+}
+// the best light over each joint and all above it, then over the whole branch from its root
+for (int q = len(order) - 1; q >= 0; q--) {
+    int j = order[q];
+    int p = point(0, "__parent", j);
+    if (p >= 0)
+        best[p] = max(best[p], best[j]);
+}
+foreach (int j; order) {
+    int r = point(0, "__root", j);
+    int lv = point(0, "branch_level", j);
+    float d = 0;
+    if (prune > 0 && lv > 0 && t >= point(0, "__birth", r))
+        d = 1 - smooth(0.6 * prune, prune, best[r]);
+    int p = point(0, "__parent", r);
+    if (p >= 0)
+        d = max(d, dead[p]);
+    dead[j] = d;
+}
+for (int j = 0; j < n; j++) {
+    setpointattrib(0, "light", j, litn[j]);
+    setpointattrib(0, "dead", j, dead[j]);
+    if (dead[j] > 0)
+        setpointattrib(0, "attach_scale", j, asc[j] * (1 - dead[j]));
 }
 '''
 
@@ -1084,6 +1242,7 @@ for (int i = n - 1; i >= 0; i--) {
     if (pj >= 0)
         Labove[pj] += Labove[j];
 }
+float R0[] = R;
 for (int j = 0; j < n; j++)
     R[j] = max(R[j], sqrt(3e-4 * Labove[j] / M_PI));
 for (int j = 0; j < n; j++) {
@@ -1200,13 +1359,176 @@ foreach (int j; order) {
 for (int j = 0; j < n; j++) {
     setpointattrib(0, "P", j, N[j]);
     setpointattrib(0, "transform", j, X[j] * C[j]);
+    setpointattrib(0, "radius", j, R0[j]);
     if (hass)
         setpointattrib(0, "attach_scale", j, S[j]);
+    if (posed)
+        foreach (string an; {"birth", "age", "light", "dead"})
+            if (haspointattrib(1, an)) {
+                float v = point(1, an, j);
+                setpointattrib(0, an, j, v);
+            }
 }
 setdetailattrib(0, "wind_flutter", chf("../flutter"));
 setdetailattrib(0, "wind_time", now);
 setdetailattrib(0, "wind_speed", U);
 setdetailattrib(0, "wind_dir", dir);
+'''
+
+# ---------------------------------------------------------------------------------------------
+# Tree Weight
+
+# Input 0: the rest skeleton with its links and leaf areas, input 1: the skeleton to load (Tree
+# Growth's or Tree Wind's, or nothing for the rest pose). The tree under its own weight and snow,
+# by the beam law: every joint bends by the moment of the weight above it (wood, leaves, the snow
+# on their upper sides) over the stiffness of its wood, E I with I = pi r^4 / 4 (wood carrying
+# leaves at least as thick as the pipe model asks). A branch that sags shortens its own lever, so
+# the bend is worked out on the bent shape again a few times (large deflection), and no joint
+# bends past hanging straight down.
+WEIGHT_VEX = r'''
+int n = npoints(0);
+int order[] = detail(0, "__order");
+int posed = npoints(1) == n;
+int hasr = posed && haspointattrib(1, "radius");
+int hass = posed && haspointattrib(1, "attach_scale");
+float self = chf("../self_weight");
+float E = 1e9 * max(chf("../stiffness"), 1e-6);
+float rhow = chf("../wood_density");
+float lma = chf("../leaf_mass");
+float snow = chf("../snow_depth"), rhos = chf("../snow_density");
+float gacc = 9.81;
+vector down = {0, -1, 0};
+
+vector G[], B[];
+matrix3 X[];
+float R[], Rs[], S[], La[], L[];
+resize(G, n); resize(B, n); resize(X, n); resize(R, n); resize(Rs, n); resize(S, n);
+resize(La, n); resize(L, n);
+float rmax = 0;
+for (int j = 0; j < n; j++) {
+    G[j] = point(posed, "P", j);
+    X[j] = point(posed, "transform", j);
+    R[j] = point(0, "radius", j);
+    if (hasr)
+        R[j] = point(1, "radius", j);
+    S[j] = 1;
+    if (hass)
+        S[j] = point(1, "attach_scale", j);
+    La[j] = point(0, "__leafA", j) * S[j] * S[j];
+    rmax = max(rmax, R[j]);
+}
+float rmin = 0.002 * max(rmax, 1e-6);
+float Labove[];
+resize(Labove, n);
+for (int i = n - 1; i >= 0; i--) {
+    int j = order[i];
+    Labove[j] += La[j];
+    int pj = point(0, "__parent", j);
+    if (pj >= 0)
+        Labove[pj] += Labove[j];
+}
+for (int j = 0; j < n; j++) {
+    Rs[j] = max(max(R[j], rmin), sqrt(3e-4 * Labove[j] / M_PI));
+    int nx = point(0, "__next", j);
+    B[j] = {0, 1, 0};
+    if (nx >= 0) {
+        vector d = G[nx] - G[j];
+        L[j] = length(d);
+        if (L[j] > 1e-9)
+            B[j] = d / L[j];
+    }
+}
+
+vector N[], T[];
+matrix3 C[];
+resize(N, n); resize(T, n); resize(C, n);
+for (int j = 0; j < n; j++) {
+    N[j] = G[j];
+    C[j] = ident();
+}
+for (int it = 0; it < 5; it++) {
+    vector SF[], SM[], Tw[];
+    resize(SF, n); resize(SM, n); resize(Tw, n);
+    for (int j = 0; j < n; j++) {
+        vector b = B[j] * C[j];
+        // wood, and the snow lying on it (its width seen from above)
+        float mw = self * rhow * M_PI * R[j] * R[j] * L[j];
+        float aw = 2 * R[j] * L[j] * sqrt(max(1 - b.y * b.y, 0.0));
+        float ml = self * lma * La[j];
+        float al = 0.5 * La[j];
+        vector Fw = down * (gacc * (mw + rhos * snow * aw));
+        vector Fl = down * (gacc * (ml + rhos * snow * al));
+        vector mid = N[j] + b * (0.5 * L[j]);
+        SF[j] = Fw + Fl;
+        SM[j] = cross(mid, Fw) + cross(N[j], Fl);
+    }
+    for (int i = n - 1; i >= 0; i--) {
+        int j = order[i];
+        int pj = point(0, "__parent", j);
+        if (pj >= 0) {
+            SF[pj] += SF[j];
+            SM[pj] += SM[j];
+        }
+    }
+    for (int j = 0; j < n; j++) {
+        if (L[j] <= 1e-9)
+            continue;
+        vector b = B[j] * C[j];
+        vector tq = SM[j] - cross(N[j], SF[j]);
+        tq -= b * dot(tq, b);
+        float I = M_PI * pow(Rs[j], 4) / 4;
+        Tw[j] = tq * L[j] / (E * I);
+    }
+    foreach (int j; order) {
+        int pj = point(0, "__parent", j);
+        matrix3 Cp = ident();
+        if (pj >= 0)
+            Cp = C[pj];
+        // the turn in the frame before the joints below turned
+        vector tl = Tw[j] * transpose(Cp);
+        T[j] = it == 0 ? tl : lerp(T[j], tl, 0.5);
+        vector dl = down * transpose(Cp);
+        float room = acos(clamp(dot(B[j], dl), -1.0, 1.0));
+        float lim = min(1.2, 0.9 * room);
+        float ang = length(T[j]);
+        if (ang > lim)
+            T[j] *= lim / ang;
+        matrix3 W = ident();
+        if (length(T[j]) > 1e-9)
+            rotate(W, length(T[j]), normalize(T[j]));
+        if (pj < 0) {
+            N[j] = G[j];
+            C[j] = W;
+        } else {
+            N[j] = N[pj] + (G[j] - G[pj]) * Cp;
+            C[j] = W * Cp;
+        }
+    }
+}
+for (int j = 0; j < n; j++) {
+    setpointattrib(0, "P", j, N[j]);
+    setpointattrib(0, "transform", j, X[j] * C[j]);
+    setpointattrib(0, "radius", j, R[j]);
+    if (hass)
+        setpointattrib(0, "attach_scale", j, S[j]);
+    if (posed)
+        foreach (string an; {"birth", "age", "light", "dead"})
+            if (haspointattrib(1, an)) {
+                float v = point(1, an, j);
+                setpointattrib(0, an, j, v);
+            }
+}
+'''
+
+# Where snow lies on the loaded mesh, for shading: its depth on the sides that face up.
+SNOW_VEX = r'''
+float depth = chf("../snow_depth");
+if (depth > 0) {
+    vector n = {0, 1, 0};
+    if (haspointattrib(0, "N"))
+        n = normalize(v@N);
+    f@snow = depth * clamp(n.y, 0.0, 1.0);
+}
 '''
 
 # Input 0: the mesh, 1: the rest skeleton, 2: the skeleton to blow on (may be empty).
@@ -1285,6 +1607,10 @@ Joints that carry `attach_scale` scale the leaves on them (Tree Growth's output)
 The binding is made once from the first two inputs, so an animated third input only re-runs the
 deformation.
 
+Where two branches that do not grow from one another cross, the Labs mesh can share points
+between them; those points are split so each branch moves on its own (the output then has a
+few more points than the input).
+
 @parameters
 
 Rigid Group:
@@ -1317,6 +1643,20 @@ The second output is the skeleton at that Growth (joints scaled with the wood, `
 for the leaves): pose or simulate it (wind) and feed it with the rest skeleton to
 [Hassan Tree Deform|Node:sop/hassan--tree_deform] to move the growing tree.
 
+Where two branches that do not grow from one another cross, the Labs mesh can share points
+between them; those points are split so each branch moves on its own (the output then has a
+few more points than the input).
+
+Light: the light from the sky through the leaves (and wood) above is worked out on a grid of
+cells (a cone looked up through from every joint, Beer-Lambert). Shoots in the shade of the
+finished crown get fewer resources and grow slower (*Light*); a branch whose light falls too low
+as the crown above closes dies (*Self Pruning*): it sheds its leaves and stays a bare snag, with
+everything that grows from it.
+
+The grown tree and skeleton carry point attributes for shading: `birth` (the Growth value at
+which the wood or leaf appeared), `age` (Growth minus birth), `light` (0 to 1) and `dead` (0 to 1).
+Tree Deform, Tree Wind and Tree Weight hand them on.
+
 @parameters
 
 Growth:
@@ -1343,6 +1683,15 @@ Thickening:
 Leaf Unfold:
     #id: leaf_unfold
     How long a leaf takes to unfold, as a part of the tree's growing time.
+
+Light:
+    #id: light_influence
+    How much slower shoots grow in the shade of the finished crown: 0 light makes no difference.
+
+Self Pruning:
+    #id: self_pruning
+    Branches whose light falls below this (a part of open sky) as the crown above them closes
+    die: they shed their leaves and stay bare. 0 none die.
 
 Seed:
     #id: seed
@@ -1374,14 +1723,6 @@ How the tree moves:
 * Each joint bends by the moment of everything above it over the stiffness of its wood (r^4): twigs bend far, the trunk a little. A tree without leaves hardly moves.
 * Each branch answers as a damped oscillator at its own first frequency (thick and short is fast, thin and long is slow, a crown makes it slower): the trunk sways slowly, twigs quiver.
 * Leaves (the *Rigid Group* and packed pieces) twist on their own, faster in stronger wind.
-
-Where two branches that do not grow from one another cross, the Labs mesh can share points
-between them; those points are split so each branch moves on its own (the output then has a
-few more points than the input).
-
-Where two branches that do not grow from one another cross, the Labs mesh can share points
-between them; those points are split so each branch moves on its own (the output then has a
-few more points than the input).
 
 Where two branches that do not grow from one another cross, the Labs mesh can share points
 between them; those points are split so each branch moves on its own (the output then has a
@@ -1424,6 +1765,62 @@ Seed:
 Rigid Group:
     Primitives that move as a whole (the Leaf Generator puts its cards in leaf); their area is the
     leaf area the wind pushes on.
+"""
+
+HELP_WEIGHT = """= Hassan Tree Weight =
+
+#type: node
+#context: sop
+#internal: hassan::tree_weight
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, kinefx, weight, snow, gravity
+
+\"\"\"Lets a SideFX Labs tree hang under its own weight and under snow.\"\"\"
+
+Connect the Labs tree's *Mesh Output* to the first input and its skeleton ([Hassan Tree Skeleton|Node:sop/hassan--tree_skeleton]) to the second. The third input is optional: the skeleton in another pose to load, e.g. the second output of [Hassan Tree Growth|Node:sop/hassan--tree_growth] (a young tree sags differently). The first output is the loaded tree, the second the loaded skeleton, which [Hassan Tree Wind|Node:sop/hassan--tree_wind] takes on its third input for wind on the loaded tree.
+
+Every joint bends by the moment of the weight above it (wood, leaves and the snow lying on their upper sides) over the stiffness of its wood (r^4): long thin shoots hang, the trunk holds. Wood that carries leaves is taken at least as thick as the pipe model asks. The bend is worked out again on the bent shape (a sagging branch shortens its own lever), and no joint bends past hanging straight down.
+
+The Labs tree is drawn without a load: *Self Weight* adds how much its own weight pulls it down (0 leaves only the snow).
+
+Where two branches that do not grow from one another cross, the Labs mesh can share points
+between them; those points are split so each branch moves on its own (the output then has a
+few more points than the input).
+
+@inputs
+
+Labs Mesh Output:
+    The tree's mesh (first output of the last Labs tree node).
+Rest Skeleton:
+    The skeleton made from the tree (Hassan Tree Skeleton).
+Skeleton to Load:
+    Optional: the same skeleton in another pose (e.g. Tree Growth's second output).
+
+@outputs
+
+Loaded Tree:
+    The mesh under its load.
+Loaded Skeleton:
+    The skeleton under its load.
+
+@parameters
+
+Self Weight:
+    How much the tree's own weight (wood and leaves) pulls it down; the Labs shape is unloaded.
+Stiffness:
+    The wood's Young's modulus in GPa (green wood 5 to 12).
+Wood Density:
+    kg/m3 (green wood 600 to 1000).
+Leaf Mass:
+    kg per m2 of leaf (fresh leaves 0.1 to 0.3).
+Snow Depth:
+    How deep snow lies on the upper sides of wood and leaves, in meters. The loaded tree gets a
+    point attribute `snow`: the depth where the surface faces up, for shading.
+Snow Density:
+    kg/m3 (fresh 50 to 150, wet 300 to 500).
+Rigid Group:
+    Primitives that move as a whole (the Leaf Generator puts its cards in leaf); their area is
+    the leaf area that weighs and holds snow.
 """
 
 MODULE = "import hou\n"
@@ -1569,7 +1966,8 @@ def build_growth(geo) -> str:
     sub = geo.createNode("subnet", "hassan_tree_growth")
     mesh, rest = sub.indirectInputs()[:2]
     links = _links(sub, rest)
-    timing = _wrangle(sub, "timing", "detail", TIMING_VEX, links)
+    area = _wrangle(sub, "leaf_area", "detail", LEAF_AREA_VEX, links, links, mesh)
+    timing = _wrangle(sub, "timing", "detail", TIMING_VEX, area)
     tips = _wrangle(sub, "tips", "point", TIP_VEX, timing)
     pose = _wrangle(sub, "pose", "detail", POSE_VEX, tips)
     result = _deform_net(sub, mesh, links, pose)
@@ -1602,6 +2000,12 @@ def build_growth(geo) -> str:
                         "thickness.", strict=True))
     parms.append(_float("leaf_unfold", "Leaf Unfold", 0.15, 0, 0.5,
                         "How long a leaf takes to unfold, as a part of the tree's growing time."))
+    parms.append(_float("light_influence", "Light", 0.5, 0, 1,
+                        "How much slower shoots grow in the shade of the finished crown: 0 light makes "
+                        "no difference.", strict=True))
+    parms.append(_float("self_pruning", "Self Pruning", 0, 0, 1,
+                        "Branches whose light falls below this (a part of open sky) as the crown above "
+                        "them closes die: they shed their leaves and stay bare. 0 none die."))
     parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
                     help="The bud delays."))
     parms.append(_leaf_group())
@@ -1657,9 +2061,54 @@ def build_wind(geo) -> str:
     return path
 
 
+def build_weight(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_tree_weight")
+    mesh, rest, posed = sub.indirectInputs()[:3]
+    links = _links(sub, rest)
+    area = _wrangle(sub, "leaf_area", "detail", LEAF_AREA_VEX, links, links, mesh)
+    load = _wrangle(sub, "weight", "detail", WEIGHT_VEX, area, posed)
+    result = _wrangle(sub, "snow", "point", SNOW_VEX, _deform_net(sub, mesh, links, load))
+    check = _wrangle(sub, "check", "detail", WIND_CHECK_VEX, mesh, rest, posed)
+    err = _error(sub, "needs_skeleton", result, check, [
+        "Connect the tree's skeleton (Hassan Tree Skeleton) to the second input.",
+        "The third input needs the same skeleton (the same joints, e.g. Tree Growth's second "
+        "output)."])
+    sub.createNode("output", "output0").setInput(0, err)
+    loaded = sub.createNode("attribdelete", "loaded_skeleton")
+    for p in ("ptdel", "dtldel"):
+        loaded.parm(p).set("__*")
+    loaded.setInput(0, load)
+    out1 = sub.createNode("output", "output1")
+    out1.parm("outputidx").set(1)
+    out1.setInput(0, loaded)
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(_float("self_weight", "Self Weight", 1, 0, 2,
+                        "How much the tree's own weight (wood and leaves) pulls it down; the Labs "
+                        "shape is unloaded."))
+    parms.append(_float("stiffness", "Stiffness", 8, 0.5, 20,
+                        "The wood's Young's modulus in GPa (green wood 5 to 12)."))
+    parms.append(_float("wood_density", "Wood Density", 800, 300, 1200,
+                        "kg/m3 (green wood 600 to 1000)."))
+    parms.append(_float("leaf_mass", "Leaf Mass", 0.15, 0, 0.5,
+                        "kg per m2 of leaf (fresh leaves 0.1 to 0.3)."))
+    parms.append(_float("snow_depth", "Snow Depth", 0, 0, 0.5,
+                        "How deep snow lies on the upper sides of wood and leaves, in meters."))
+    parms.append(_float("snow_density", "Snow Density", 120, 30, 600,
+                        "kg/m3 (fresh 50 to 150, wet 300 to 500)."))
+    parms.append(_leaf_group())
+    path = _asset(sub, "hassan::tree_weight", "hassan_tree_weight.hda", "Hassan Tree Weight",
+                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_WEIGHT, inputs=(2, 3))
+    _labels(path, "hassan::tree_weight", ["Labs Mesh Output", "Rest Skeleton", "Skeleton to Load"],
+            ["Loaded Tree", "Loaded Skeleton"])
+    return path
+
+
 def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
-    paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo)]
+    paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo),
+             build_weight(geo)]
     geo.destroy()
     return paths
 

@@ -91,6 +91,14 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - Where branches that do not grow from one another cross, the Labs mesh shares points between
     them; those points are split so each branch grows and moves on its own (no polygons stretched
     from one growing tip to another)
+  - **Tree Weight** lets the tree hang under its own weight and snow by the beam law: every joint
+    bends by the moment of the wood, leaves and snow above it over the stiffness of its wood,
+    worked out again on the bent shape (large deflection); a `snow` point attribute marks where
+    snow lies, for shading. Its second output goes into Tree Wind for wind on the loaded tree
+  - **Tree Growth** now grows by light: the sky light through the crown is worked out on a grid
+    (Beer-Lambert); shaded shoots grow slower (*Light*) and branches the closing crown shades too
+    deeply die and stay bare (*Self Pruning*). The tree carries `birth`, `age`, `light` and `dead`
+    point attributes for shading, handed on by Deform, Wind and Weight
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -489,6 +497,12 @@ MIT
     점은 줄기를 따릅니다
   - 서로 부모·자식이 아닌 가지가 엇갈리는 곳에서 Labs 메시가 점을 공유하면, 그 점을 나눠 각 가지가 따로
     자라고 움직입니다(자라는 가지 끝끼리 폴리곤이 늘어나지 않음)
+  - **Tree Weight**는 보의 법칙으로 나무가 자기 무게와 눈에 처지게 합니다: 각 관절은 그 위의 나무·잎·눈
+    무게의 모멘트를 나무의 강성으로 나눈 만큼 휘고, 휜 모양에서 다시 계산합니다(큰 처짐). 눈이 쌓인
+    곳은 `snow` 점 속성으로 셰이딩에 쓸 수 있고, 두 번째 출력을 Tree Wind에 넣으면 처진 나무에 바람을 줍니다
+  - **Tree Growth**는 이제 빛을 따라 자랍니다: 수관을 통과하는 하늘빛을 격자로 계산하고(Beer-Lambert),
+    그늘진 가지는 느리게 자라며(*Light*) 수관이 닫혀 너무 어두워진 가지는 죽어 맨가지로 남습니다(*Self Pruning*).
+    셰이딩용 `birth`, `age`, `light`, `dead` 점 속성이 붙고 Deform·Wind·Weight가 그대로 넘깁니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
