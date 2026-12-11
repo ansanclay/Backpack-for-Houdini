@@ -1277,10 +1277,11 @@ vector off = set(seed * 17.31, seed * 5.71, seed * 11.13);
 // Where the tree stands and how it is turned (Forest Wind): the gusts are those of the world
 // there, the wind turned into the tree's own space.
 vector woff = {0, 0, 0};
-float wyaw = 0;
+float wyaw = 0, wsc = 1;
 if (hasdetailattrib(0, "__woff")) {
     woff = detail(0, "__woff");
     wyaw = radians(detail(0, "__wyaw"));
+    wsc = detail(0, "__wscale");
 }
 dir = yaw_rot(dir, -wyaw);
 float now = @Time;
@@ -1375,7 +1376,7 @@ for (int k = 0; k < K; k++) {
         float z = max(G[j].y - ground, 0.0);
         float prof = log(z / z0 + 1) / lref;
         float uz = Uk * prof;
-        vector p = (yaw_rot(G[j], wyaw) + woff - Dk * prof) / Lg + off;
+        vector p = (yaw_rot(G[j] * wsc, wyaw) + woff - Dk * prof) / Lg + off;
         vector4 q = set(p.x, p.y, p.z, D.w * prof / Lg * 0.3);
         vector nz = vector(onoise(q)) + 0.5 * vector(onoise(q * 2.03 + {5.2, 1.3, 7.7, 2.9}));
         nz.y *= 0.5;
@@ -2287,15 +2288,18 @@ if (haspointattrib(0, "orient")) {
 if (chi("../random_yaw"))
     yaw = rand(@ptnum * 7.31 + chi("../seed") * 0.17 + 0.5) * 360;
 f@__yaw = yaw;
+// (Hassan Scatter leaves pscale 0 until it has a plant: no size counts as 1)
+f@__scale = haspointattrib(0, "pscale") && f@pscale > 0 ? f@pscale : 1.0;
 i@__id = @ptnum;
 """
 
 # The tree of this pass stands at its point: the wind reads where (detail __woff, __wyaw).
 FOREST_PLACE_VEX = r"""
 vector p = point(1, "P", 0);
-float yaw = point(1, "__yaw", 0);
+float yaw = point(1, "__yaw", 0), sc = point(1, "__scale", 0);
 setdetailattrib(0, "__woff", p);
 setdetailattrib(0, "__wyaw", yaw);
+setdetailattrib(0, "__wscale", sc);
 """
 
 FOREST_SKEL_VEX = r"""
@@ -3279,7 +3283,7 @@ HELP_FOREST = """= Hassan Forest Wind =
 
 \"\"\"Blows one wind through many trees.\"\"\"
 
-Connect a tree as for [Hassan Tree Wind|Node:sop/hassan--tree_wind] (its mesh and rest skeleton, and the skeleton to blow on if it is grown, loaded or pruned) and points where trees stand (the third input). Every point gets the tree, turned about Y by its `orient` (or a random turn), and the tree there sways in the wind of that place: the gusts are those of one turbulent air swept over the whole ground, so a gust runs through the trees downwind one after another, neighbours sway together and trees far apart on their own. Each tree's primitives carry `tree_id`, the number of its point.
+Connect a tree as for [Hassan Tree Wind|Node:sop/hassan--tree_wind] (its mesh and rest skeleton, and the skeleton to blow on if it is grown, loaded or pruned) and points where trees stand (the third input: [Hassan Scatter|Node:sop/backpack--plant_scatter] on a [Hassan Biome|Node:sop/hassan--biome] layer, for one). Every point gets the tree, turned about Y by its `orient` (or a random turn) and scaled by its `pscale` (a bigger copy sways as the tree does; 0 or none counts as 1), and the tree there sways in the wind of that place: the gusts are those of one turbulent air swept over the whole ground, so a gust runs through the trees downwind one after another, neighbours sway together and trees far apart on their own. Each tree's primitives carry `tree_id`, the number of its point.
 
 Every tree is blown on its own (the wind is worked out per tree), so the time grows with the number of trees: for a large forest, blow a few dozen hero trees here and instance the rest.
 
@@ -3325,7 +3329,7 @@ Connect the tree as for [Hassan Tree Deform|Node:sop/hassan--tree_deform]: its m
 
 [Joint Deform|Node:sop/kinefx--jointdeform] (or Bone Deform) on the three moves the tree the way Tree Deform does: the wood exactly (Tree Deform's binding is linear blend skinning), leaf cards blended between their two joints instead of turned as a whole, without the leaves' flutter.
 
-*Save FBX* writes the frame range to an FBX file (ROP FBX Character Output), for game engines and other programs. For USD, connect the three outputs to a [SOP Character Import|Node:lop/kinefx--sopcharacterimport] LOP (a UsdSkel character).
+*Save FBX* writes the frame range to an FBX file (ROP FBX Character Output), for game engines and other programs; with *Copy to Library* also into a folder of the Moseng's Backpack library (`$BACKPACK/ASSETS/Models/Foliages/<name>/<name>.fbx`, with a Karma `<name>_preview.jpg`), where Backpack lists it as a model. For USD, connect the three outputs to a [SOP Character Import|Node:lop/kinefx--sopcharacterimport] LOP (a UsdSkel character).
 
 What is not a skeleton's motion stays out: Tree Growth's growing leaves and wood, Tree Break's falling pieces and Tree Season's falling leaves (cache those as geometry).
 
@@ -3337,6 +3341,12 @@ Start/End:
     The frames Save FBX writes.
 Save FBX:
     Writes the tree and its motion over Start/End to the FBX file.
+Copy to Library:
+    Save FBX also copies the FBX into a folder of its name in the library folder.
+Library Folder:
+    A model folder of the Backpack library.
+Render Thumbnail:
+    A preview for Backpack, rendered with Karma.
 Rigid Group:
     Primitives that move as a whole (leaf cards).
 """
@@ -3347,12 +3357,30 @@ EXPORT_MODULE = """import hou
 
 
 def save_fbx(node):
+    import os
+    import shutil
+    from hassan_hou import messages, project, thumbnail
+    title = node.type().description()
     rop = node.node("fbx")
     rop.parm("execute").pressButton()
     if rop.errors():
         raise hou.Error("FBX not saved: " + " ".join(rop.errors()))
-    from hassan_hou import messages
-    messages.status("FBX saved: " + rop.parm("outputfilepath").eval(), node.type().description())
+    out = rop.parm("outputfilepath").eval()
+    if not node.evalParm("library"):
+        messages.status("FBX saved: " + out, title)
+        return out
+    if "$BACKPACK" in node.parm("library_dir").unexpandedString() and not project.variable("BACKPACK"):
+        messages.warning("FBX saved: %s, but $BACKPACK is not set (send something from Moseng's "
+                         "Backpack once): not copied to the library." % out, title)
+        return out
+    name = os.path.splitext(os.path.basename(out))[0]
+    folder = os.path.join(node.evalParm("library_dir"), name)
+    os.makedirs(folder, exist_ok=True)
+    shutil.copy2(out, os.path.join(folder, name + ".fbx"))
+    if node.evalParm("thumbnail"):
+        thumbnail.render(out, thumbnail.library_preview_path(folder))
+    messages.status("FBX saved: %s, and in the library: %s" % (out, folder), title)
+    return out
 """
 
 BREAK_MODULE = """import hou
@@ -3899,6 +3927,14 @@ def build_export(geo) -> str:
                                        help="The frames Save FBX writes."))
     parms.append(_button("save_fbx", "Save FBX", "save_fbx",
                          "Writes the tree and its motion over Start/End to the FBX file."))
+    parms.append(_p(hou.ToggleParmTemplate, "library", "Copy to Library", default_value=False,
+                    help="Save FBX also copies the FBX into a folder of its name in the library folder."))
+    parms.append(_p(hou.StringParmTemplate, "library_dir", "Library Folder", 1,
+                    default_value=("$BACKPACK/ASSETS/Models/Foliages",),
+                    string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory,
+                    help="A model folder of the Backpack library.", disable_when="{ library == 0 }"))
+    parms.append(_p(hou.ToggleParmTemplate, "thumbnail", "Render Thumbnail", default_value=True,
+                    help="A preview for Backpack, rendered with Karma.", disable_when="{ library == 0 }"))
     parms.append(_leaf_group())
     path = _asset(sub, "hassan::tree_export", "hassan_tree_export.hda", "Hassan Tree Export",
                   "SOP_kinefx-jointdeform", parms, EXPORT_MODULE, HELP_EXPORT, inputs=(3, 3))
@@ -3930,6 +3966,7 @@ def build_forest(geo) -> str:
     turn = sub.createNode("xform", "to_its_point")
     bp = "../" + begin.name()
     turn.parm("ry").setExpression('point("%s", 0, "__yaw", 0)' % bp)
+    turn.parm("scale").setExpression('point("%s", 0, "__scale", 0)' % bp)
     for i, a in enumerate("xyz"):
         turn.parm("t" + a).setExpression('point("%s", 0, "P", %d)' % (bp, i))
     turn.setInput(0, both)

@@ -115,10 +115,12 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - **Tree Roots** grows the tree's roots by space colonization through soil richest near the
     surface: main roots around the trunk's foot, an optional tap root, pipe-model thickness and
     the thick roots near the trunk heaving out of the ground
-  - **Forest Wind** blows one wind through a tree copied onto points: the gusts of one turbulent
-    air swept over the ground, so neighbours sway together and a gust runs from tree to tree
+  - **Forest Wind** blows one wind through a tree copied onto points (turned by `orient`, sized by
+    `pscale`, e.g. Hassan Scatter on a Hassan Biome layer): the gusts of one turbulent air swept
+    over the ground, so neighbours sway together and a gust runs from tree to tree
   - **Tree Export** makes the tree a KineFX character (captured mesh, capture pose, animated pose,
-    weights exactly Tree Deform's binding) and saves it as FBX; for USD, SOP Character Import
+    weights exactly Tree Deform's binding) and saves it as FBX, optionally into the Backpack library
+    (`Models/Foliages/<name>/` with a preview); for USD, SOP Character Import
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -536,10 +538,12 @@ MIT
     메쉬와 기본 골격으로 그대로 쓸 수 있습니다
   - **Tree Roots**는 지표 가까이 양분이 많은 흙 속으로 space colonization으로 뿌리를 키웁니다. 줄기 밑동을
     둘러싼 주근, 선택적인 곧은뿌리, 파이프 모델 굵기, 줄기 근처 굵은 뿌리가 땅 위로 드러나는 모습까지
-  - **Forest Wind**는 포인트에 복사한 나무들에 하나의 바람을 붑니다. 지면 위를 흐르는 하나의 난류 돌풍이라
+  - **Forest Wind**는 포인트에 복사한 나무들(`orient`로 회전, `pscale`로 크기. 예: Hassan Biome 레이어 위의 Hassan
+    Scatter)에 하나의 바람을 붑니다. 지면 위를 흐르는 하나의 난류 돌풍이라
     이웃한 나무는 함께 흔들리고 돌풍이 나무에서 나무로 지나갑니다
   - **Tree Export**는 나무를 KineFX 캐릭터(캡처 메쉬, 캡처 포즈, 애니메이션 포즈, 가중치는 Tree Deform 바인딩과
-    동일)로 만들고 FBX로 저장합니다. USD는 SOP Character Import로 연결하세요
+    동일)로 만들고 FBX로 저장합니다. Backpack 라이브러리(`Models/Foliages/<이름>/`, 미리보기 포함)에 복사할 수도
+    있습니다. USD는 SOP Character Import로 연결하세요
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
