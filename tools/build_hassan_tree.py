@@ -759,6 +759,75 @@ i@__err = n == 0 ? 1 : (npoints(2) != n ? 2 : 0);
 # ---------------------------------------------------------------------------------------------
 # Tree Growth
 
+# Where two branches that do not grow from one another cross, the Labs mesh may share points
+# between them (a polygon of one with a few points of the other). Each polygon belongs to the
+# branch most of its points are on; a vertex on a point of a branch that is neither that branch
+# nor one it grows from or carries is marked for that owner, so the point is split and each
+# branch takes its own copy: they grow, sway and bend on their own.
+OWNER_VEX = r'''
+int pts[] = primpoints(0, @primnum);
+int hasid = haspointattrib(0, "branchID");
+int haspath = haspointattrib(0, "level_path"), haspiv = haspointattrib(0, "pivot_pos");
+int n = len(pts);
+int ids[];
+resize(ids, n);
+for (int k = 0; k < n; k++)
+    ids[k] = hasid ? point(0, "branchID", pts[k]) : 0;
+int best = 0, bestc = -1;
+for (int k = 0; k < n; k++) {
+    int c = 0;
+    foreach (int x; ids)
+        if (x == ids[k])
+            c++;
+    if (c > bestc) {
+        bestc = c;
+        best = k;
+    }
+}
+int owner = n > 0 ? ids[best] : 0;
+string opath = "";
+vector opiv = 0;
+if (n > 0) {
+    if (haspath)
+        opath = point(0, "level_path", pts[best]);
+    if (haspiv)
+        opiv = point(0, "pivot_pos", pts[best]);
+}
+for (int k = 0; k < n; k++) {
+    string path = "";
+    vector piv = 0;
+    if (haspath)
+        path = point(0, "level_path", pts[k]);
+    if (haspiv)
+        piv = point(0, "pivot_pos", pts[k]);
+    int related = ids[k] == owner || (haspath && (startswith(path, opath) || startswith(opath, path)));
+    int vtx = vertexindex(0, @primnum, k);
+    setvertexattrib(0, "__vid", -1, vtx, related ? ids[k] : owner);
+    setvertexattrib(0, "__vpath", -1, vtx, related ? path : opath);
+    setvertexattrib(0, "__vpiv", -1, vtx, related ? piv : opiv);
+}
+'''
+
+# After the split every point's vertices agree: the point takes their branch.
+OWNER_POINT_VEX = r'''
+int vs[] = pointvertices(0, @ptnum);
+if (len(vs) > 0 && haspointattrib(0, "branchID")) {
+    int id = vertex(0, "__vid", vs[0]);
+    int was = point(0, "branchID", @ptnum);
+    if (id != was) {
+        setpointattrib(0, "branchID", @ptnum, id);
+        if (haspointattrib(0, "level_path")) {
+            string path = vertex(0, "__vpath", vs[0]);
+            setpointattrib(0, "level_path", @ptnum, path);
+        }
+        if (haspointattrib(0, "pivot_pos")) {
+            vector piv = vertex(0, "__vpiv", vs[0]);
+            setpointattrib(0, "pivot_pos", @ptnum, piv);
+        }
+    }
+}
+'''
+
 # Input 0: the rest skeleton with its links. When each joint is reached, in tree time: a shoot
 # lengthens at its own speed (thinner shoots slower, Apical Dominance), a branch starts from its
 # bud once its parent's tip has passed it and the bud has waited (Bud Delay).
@@ -1306,6 +1375,18 @@ How the tree moves:
 * Each branch answers as a damped oscillator at its own first frequency (thick and short is fast, thin and long is slow, a crown makes it slower): the trunk sways slowly, twigs quiver.
 * Leaves (the *Rigid Group* and packed pieces) twist on their own, faster in stronger wind.
 
+Where two branches that do not grow from one another cross, the Labs mesh can share points
+between them; those points are split so each branch moves on its own (the output then has a
+few more points than the input).
+
+Where two branches that do not grow from one another cross, the Labs mesh can share points
+between them; those points are split so each branch moves on its own (the output then has a
+few more points than the input).
+
+Where two branches that do not grow from one another cross, the Labs mesh can share points
+between them; those points are split so each branch moves on its own (the output then has a
+few more points than the input).
+
 @inputs
 
 Labs Mesh Output:
@@ -1390,7 +1471,14 @@ def _links(sub, rest):
 def _deform_net(sub, mesh, rest_links, target):
     """The Tree Deform network: `mesh` moved from `rest_links` (the rest skeleton with its
     links) to `target`. Returns the deformed mesh."""
-    rigid = _wrangle(sub, "rigid", "detail", RIGID_VEX, mesh)
+    owner = _wrangle(sub, "crossing_owner", "primitive", OWNER_VEX, mesh)
+    split = sub.createNode("splitpoints", "crossing_split")
+    split.parm("useattrib").set(1)
+    split.parm("attribname").set("__vid")
+    split.parm("tol").set(0.5)
+    split.setInput(0, owner)
+    owned = _wrangle(sub, "crossing_points", "point", OWNER_POINT_VEX, split)
+    rigid = _wrangle(sub, "rigid", "detail", RIGID_VEX, owned)
     chain = _wrangle(sub, "bind_chain", "point", CHAIN_VEX, rigid, rest_links)
     anchor = _wrangle(sub, "bind_anchor", "detail", ANCHOR_VEX, chain)
     bind = _wrangle(sub, "bind", "point", BIND_VEX, anchor, rest_links)

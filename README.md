@@ -88,6 +88,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
     tree growing in the wind, its second output is the skeleton in the wind
   - Leaves fused onto each other or onto their twigs stay whole: a leaf piece only turns and
     scales as one, and a point it shares with the wood stays with the wood
+  - Where branches that do not grow from one another cross, the Labs mesh shares points between
+    them; those points are split so each branch grows and moves on its own (no polygons stretched
+    from one growing tip to another)
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -484,6 +487,8 @@ MIT
     되고, 두 번째 출력은 바람에 움직인 스켈레톤입니다
   - 서로 또는 가지에 용접(fuse)된 잎도 형태를 유지합니다: 잎 조각은 하나로만 돌고 커지며, 줄기와 공유한
     점은 줄기를 따릅니다
+  - 서로 부모·자식이 아닌 가지가 엇갈리는 곳에서 Labs 메시가 점을 공유하면, 그 점을 나눠 각 가지가 따로
+    자라고 움직입니다(자라는 가지 끝끼리 폴리곤이 늘어나지 않음)
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
