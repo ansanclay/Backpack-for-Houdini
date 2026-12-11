@@ -9,6 +9,7 @@
     otls/hassan_tree_season.hda    "Hassan Tree Season"   (hassan::tree_season)
     otls/hassan_tree_prune.hda     "Hassan Tree Prune"    (hassan::tree_prune)
     otls/hassan_tree_roots.hda     "Hassan Tree Roots"    (hassan::tree_roots)
+    otls/hassan_forest_wind.hda    "Hassan Forest Wind"   (hassan::forest_wind)
 
     hython tools/build_hassan_tree.py
 
@@ -1253,6 +1254,11 @@ function vector4 air_path(float t0; float t1) {
     return s * sg;
 }
 
+// A vector of the tree's own space turned a about Y into the world's (0 keeps +X, 90 to -Z).
+function vector yaw_rot(vector v; float a) {
+    return set(v.x * cos(a) + v.z * sin(a), v.y, -v.x * sin(a) + v.z * cos(a));
+}
+
 int n = npoints(0);
 int order[] = detail(0, "__order");
 int posed = npoints(1) == n;
@@ -1267,6 +1273,15 @@ float E = 1e9 * max(chf("../stiffness"), 1e-6);
 float zeta = clamp(chf("../damping"), 0.01, 0.95);
 int seed = chi("../seed");
 vector off = set(seed * 17.31, seed * 5.71, seed * 11.13);
+// Where the tree stands and how it is turned (Forest Wind): the gusts are those of the world
+// there, the wind turned into the tree's own space.
+vector woff = {0, 0, 0};
+float wyaw = 0;
+if (hasdetailattrib(0, "__woff")) {
+    woff = detail(0, "__woff");
+    wyaw = radians(detail(0, "__wyaw"));
+}
+dir = yaw_rot(dir, -wyaw);
 float now = @Time;
 float rho = 1.225, rhow = 750.0;
 int hascol = npoints(2) > 0 || nprimitives(2) > 0;
@@ -1359,11 +1374,11 @@ for (int k = 0; k < K; k++) {
         float z = max(G[j].y - ground, 0.0);
         float prof = log(z / z0 + 1) / lref;
         float uz = Uk * prof;
-        vector p = (G[j] - Dk * prof) / Lg + off;
+        vector p = (yaw_rot(G[j], wyaw) + woff - Dk * prof) / Lg + off;
         vector4 q = set(p.x, p.y, p.z, D.w * prof / Lg * 0.3);
         vector nz = vector(onoise(q)) + 0.5 * vector(onoise(q * 2.03 + {5.2, 1.3, 7.7, 2.9}));
         nz.y *= 0.5;
-        vector u = dirk * uz + nz * (uz * gust * 1.6);
+        vector u = yaw_rot(dirk * uz + nz * (uz * gust * 1.6), -wyaw);
         vector up = u - B[j] * dot(u, B[j]);
         float wa = 2 * max(R[j], rmin) * L[j];
         vector Fw = 0.5 * rho * 1.0 * wa * length(up) * up;
@@ -2168,6 +2183,43 @@ if (point(1, "__rm", @ptnum) && point(1, "__cutc", @ptnum) != @ptnum)
 PRUNE_CHECK_VEX = r"""
 int n = npoints(1);
 i@__err = n == 0 ? 1 : (npoints(2) > 0 && npoints(2) != n ? 2 : 0);
+"""
+
+# ---------------------------------------------------------------------------------------------
+# Forest Wind
+
+# Each tree point: how it is turned about Y (its orient, or a random turn), and its number.
+FOREST_POINTS_VEX = r"""
+float yaw = 0;
+if (haspointattrib(0, "orient")) {
+    vector x = qrotate(p@orient, {1, 0, 0});
+    yaw = degrees(atan2(-x.z, x.x));
+}
+if (chi("../random_yaw"))
+    yaw = rand(@ptnum * 7.31 + chi("../seed") * 0.17 + 0.5) * 360;
+f@__yaw = yaw;
+i@__id = @ptnum;
+"""
+
+# The tree of this pass stands at its point: the wind reads where (detail __woff, __wyaw).
+FOREST_PLACE_VEX = r"""
+vector p = point(1, "P", 0);
+float yaw = point(1, "__yaw", 0);
+setdetailattrib(0, "__woff", p);
+setdetailattrib(0, "__wyaw", yaw);
+"""
+
+FOREST_SKEL_VEX = r"""
+setpointgroup(0, "__skel", @ptnum, 1);
+"""
+
+# Turned and moved to its point, numbered.
+FOREST_MOVE_VEX = r"""
+i@tree_id = point(1, "__id", 0);
+"""
+
+FOREST_CHECK_VEX = r"""
+i@__err = npoints(1) == 0 ? 1 : (npoints(2) == 0 ? 2 : 0);
 """
 
 # ---------------------------------------------------------------------------------------------
@@ -3128,6 +3180,44 @@ Seed:
     Another root system.
 """
 
+HELP_FOREST = """= Hassan Forest Wind =
+
+#type: node
+#context: sop
+#internal: hassan::forest_wind
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, wind, forest
+
+\"\"\"Blows one wind through many trees.\"\"\"
+
+Connect a tree as for [Hassan Tree Wind|Node:sop/hassan--tree_wind] (its mesh and rest skeleton, and the skeleton to blow on if it is grown, loaded or pruned) and points where trees stand (the third input). Every point gets the tree, turned about Y by its `orient` (or a random turn), and the tree there sways in the wind of that place: the gusts are those of one turbulent air swept over the whole ground, so a gust runs through the trees downwind one after another, neighbours sway together and trees far apart on their own. Each tree's primitives carry `tree_id`, the number of its point.
+
+Every tree is blown on its own (the wind is worked out per tree), so the time grows with the number of trees: for a large forest, blow a few dozen hero trees here and instance the rest.
+
+@parameters
+
+Speed:
+    The mean wind speed at 10 m, in m/s. Can be animated.
+Direction:
+    Where the wind blows to, in degrees around Y: 0 is +X, 90 is -Z. Can be animated.
+Gustiness:
+    How strong the gusts are next to the mean wind (turbulence intensity).
+Gust Size:
+    How big a gust is, in meters: the size of what moves trees together.
+Stiffness:
+    The wood's Young's modulus in GPa.
+Damping:
+    How fast a swing dies down.
+Leaf Flutter:
+    How much leaves twist on their own.
+Random Turn:
+    Turn every tree at random about Y instead of by its `orient`.
+Seed:
+    Another wind (and other random turns).
+Rigid Group:
+    Primitives that move as a whole.
+"""
+
 MODULE = "import hou\n"
 
 BREAK_MODULE = """import hou
@@ -3622,6 +3712,93 @@ def build_prune(geo) -> str:
     return path
 
 
+def build_forest(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_forest_wind")
+    mesh, rest, spots, posed = sub.indirectInputs()[:4]
+    links = _links(sub, rest)
+    area = _wrangle(sub, "leaf_area", "detail", LEAF_AREA_VEX, links, links, mesh)
+    pts = _wrangle(sub, "tree_points", "point", FOREST_POINTS_VEX, spots)
+    begin = sub.createNode("block_begin", "each_tree")
+    begin.parm("method").set("piece")
+    begin.setInput(0, pts)
+    place = _wrangle(sub, "place", "detail", FOREST_PLACE_VEX, area, begin)
+    wind = _wrangle(sub, "wind", "detail", WIND_VEX, place, posed)
+    tree = _deform_net(sub, mesh, links, wind)
+    skel = sub.createNode("attribdelete", "skeleton_in_wind")
+    for q in ("ptdel", "dtldel"):
+        skel.parm(q).set("__*")
+    skel.setInput(0, wind)
+    mark = _wrangle(sub, "mark_skeleton", "point", FOREST_SKEL_VEX, skel)
+    both = sub.createNode("merge", "tree_and_skeleton")
+    both.setInput(0, tree)
+    both.setInput(1, mark)
+    turn = sub.createNode("xform", "to_its_point")
+    bp = "../" + begin.name()
+    turn.parm("ry").setExpression('point("%s", 0, "__yaw", 0)' % bp)
+    for i, a in enumerate("xyz"):
+        turn.parm("t" + a).setExpression('point("%s", 0, "P", %d)' % (bp, i))
+    turn.setInput(0, both)
+    num = _wrangle(sub, "number", "primitive", FOREST_MOVE_VEX, turn, begin)
+    end = sub.createNode("block_end", "each_tree_end")
+    end.parm("itermethod").set("pieces")
+    end.parm("method").set("merge")
+    end.parm("class").set("point")
+    end.parm("useattrib").set(0)
+    end.parm("blockpath").set(bp)
+    end.parm("templatepath").set(bp)
+    begin.parm("blockpath").set("../" + end.name())
+    end.setInput(0, num)
+    trees = sub.createNode("blast", "trees")
+    trees.parm("group").set("__skel")
+    trees.parm("grouptype").set(3)
+    trees.setInput(0, end)
+    skels = sub.createNode("blast", "skeletons")
+    skels.parm("group").set("__skel")
+    skels.parm("grouptype").set(3)
+    skels.parm("negate").set(1)
+    skels.setInput(0, end)
+    outs = []
+    for name, node in (("trees_clean", trees), ("skeletons_clean", skels)):
+        g = sub.createNode("groupdelete", name)
+        g.parm("group1").set("__skel")
+        g.setInput(0, node)
+        outs.append(g)
+    check = _wrangle(sub, "check", "detail", FOREST_CHECK_VEX, mesh, rest, spots)
+    err = _error(sub, "needs_inputs", outs[0], check, [
+        "Connect the tree's skeleton (Hassan Tree Skeleton) to the second input.",
+        "Connect points where the trees stand to the third input."])
+    sub.createNode("output", "output0").setInput(0, err)
+    out1 = sub.createNode("output", "output1")
+    out1.parm("outputidx").set(1)
+    out1.setInput(0, outs[1])
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(_float("speed", "Speed", 8, 0, 40, "The mean wind speed at 10 m, in m/s."))
+    parms.append(_float("direction", "Direction", 0, 0, 360,
+                        "Where the wind blows to, in degrees around Y: 0 is +X, 90 is -Z."))
+    parms.append(_float("gustiness", "Gustiness", 0.35, 0, 1,
+                        "How strong the gusts are next to the mean wind (turbulence intensity)."))
+    parms.append(_float("gust_size", "Gust Size", 12, 0.5, 80,
+                        "How big a gust is, in meters: the size of what moves trees together."))
+    parms.append(_float("stiffness", "Stiffness", 8, 0.5, 20,
+                        "The wood's Young's modulus in GPa (green wood 5 to 12)."))
+    parms.append(_float("damping", "Damping", 0.12, 0.01, 0.5,
+                        "How fast a swing dies down (damping ratio; trees 0.05 to 0.3).", strict=True))
+    parms.append(_float("flutter", "Leaf Flutter", 1, 0, 2, "How much leaves twist on their own."))
+    parms.append(_p(hou.ToggleParmTemplate, "random_yaw", "Random Turn", default_value=False,
+                    help="Turn every tree at random about Y instead of by its orient."))
+    parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
+                    help="Another wind (and other random turns)."))
+    parms.append(_leaf_group())
+    path = _asset(sub, "hassan::forest_wind", "hassan_forest_wind.hda", "Hassan Forest Wind",
+                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_FOREST, inputs=(3, 4))
+    _labels(path, "hassan::forest_wind", ["Labs Mesh Output", "Rest Skeleton", "Tree Points",
+                                          "Skeleton to Blow On"],
+            ["Trees in Wind", "Skeletons in Wind"])
+    return path
+
+
 def build_roots(geo) -> str:
     sub = geo.createNode("subnet", "hassan_tree_roots")
     rest = sub.indirectInputs()[0]
@@ -3685,7 +3862,7 @@ def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
     paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo),
              build_weight(geo), build_break(geo), build_season(geo),
-             build_prune(geo), build_roots(geo)]
+             build_prune(geo), build_roots(geo), build_forest(geo)]
     geo.destroy()
     return paths
 
