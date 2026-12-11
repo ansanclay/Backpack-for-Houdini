@@ -671,7 +671,7 @@ if (j0 >= 0) {
     int j1 = i@__j1;
     float t = f@__t;
     // Tree Growth's attributes, from the joints the point follows
-    foreach (string an; {"birth", "age", "light", "dead"}) {
+    foreach (string an; {"birth", "age", "light", "dead", "stress"}) {
         if (haspointattrib(1, an)) {
             float a0 = point(1, an, j0), a1 = point(1, an, j1);
             setpointattrib(0, an, @ptnum, lerp(a0, a1, t));
@@ -1192,6 +1192,31 @@ if (g != "" && npoints(2) > 0 && haspointattrib(2, "branchID")) {
 #    with that oscillator, over the last seconds: nothing is simulated, any frame can be
 #    evaluated on its own (scrub, render farm).
 WIND_VEX = r'''
+// How far the air has travelled from t0 to t1 (x, z: along its way; w: how far, taking at least
+// 0.5 m/s), summed on a fixed grid of time so every frame adds up the same steps: animated Speed
+// and Direction carry the gusts along the way the wind really blew.
+function vector4 air_path(float t0; float t1) {
+    float h = 0.1, sg = 1, a = t0, b = t1;
+    if (b < a) {
+        a = t1;
+        b = t0;
+        sg = -1;
+    }
+    vector4 s = {0, 0, 0, 0};
+    float c = floor(a / h) * h;
+    while (c < b) {
+        float lo = max(c, a), hi = min(c + h, b);
+        if (hi > lo) {
+            float tm = 0.5 * (lo + hi);
+            float u = chf("../speed", tm);
+            float az = radians(chf("../direction", tm));
+            s += set(u * cos(az), 0, -u * sin(az), max(u, 0.5)) * (hi - lo);
+        }
+        c += h;
+    }
+    return s * sg;
+}
+
 int n = npoints(0);
 int order[] = detail(0, "__order");
 int posed = npoints(1) == n;
@@ -1208,6 +1233,8 @@ int seed = chi("../seed");
 vector off = set(seed * 17.31, seed * 5.71, seed * 11.13);
 float now = @Time;
 float rho = 1.225, rhow = 750.0;
+int hascol = npoints(2) > 0 || nprimitives(2) > 0;
+float margin = chf("../collision_margin");
 
 vector G[];
 matrix3 X[];
@@ -1277,21 +1304,30 @@ resize(th, n);
 resize(wsum, n);
 float zref = 10.0, z0 = 0.3;
 float lref = log(zref / z0 + 1);
+vector4 D = air_path(0, now);
+float tprev = now;
 for (int k = 0; k < K; k++) {
     float tau = a * k + b * k * k;
     float dtau = a + b * (2 * k + 1);
     float tk = now - tau;
+    D -= air_path(tk, tprev);
+    tprev = tk;
+    float Uk = chf("../speed", tk);
+    float azk = radians(chf("../direction", tk));
+    vector dirk = set(cos(azk), 0, -sin(azk));
+    vector Dk = set(D.x, D.y, D.z);
     vector SF[], SM[];
     resize(SF, n);
     resize(SM, n);
     for (int j = 0; j < n; j++) {
         float z = max(G[j].y - ground, 0.0);
-        float uz = U * log(z / z0 + 1) / lref;
-        vector p = (G[j] - dir * uz * tk) / Lg + off;
-        vector4 q = set(p.x, p.y, p.z, tk * max(uz, 0.5) / Lg * 0.3);
+        float prof = log(z / z0 + 1) / lref;
+        float uz = Uk * prof;
+        vector p = (G[j] - Dk * prof) / Lg + off;
+        vector4 q = set(p.x, p.y, p.z, D.w * prof / Lg * 0.3);
         vector nz = vector(onoise(q)) + 0.5 * vector(onoise(q * 2.03 + {5.2, 1.3, 7.7, 2.9}));
         nz.y *= 0.5;
-        vector u = dir * uz + nz * (uz * gust * 1.6);
+        vector u = dirk * uz + nz * (uz * gust * 1.6);
         vector up = u - B[j] * dot(u, B[j]);
         float wa = 2 * max(R[j], rmin) * L[j];
         vector Fw = 0.5 * rho * 1.0 * wa * length(up) * up;
@@ -1331,8 +1367,10 @@ for (int k = 0; k < K; k++) {
 // thin shoots stream downwind in a gale instead of folding over.
 matrix3 C[];
 vector N[];
+float sig[];
 resize(C, n);
 resize(N, n);
+resize(sig, n);
 foreach (int j; order) {
     int pj = point(0, "__parent", j);
     vector t = wsum[j] > 1e-9 ? th[j] / wsum[j] : {0, 0, 0};
@@ -1345,6 +1383,9 @@ foreach (int j; order) {
     float ang = length(t);
     if (ang > lim)
         t *= lim / ang;
+    // the bending stress at the wood's surface: E r times the curvature
+    if (L[j] > 1e-9)
+        sig[j] = E * max(R[j], rmin) * length(t) / L[j] * 1e-6;
     matrix3 W = ident();
     if (length(t) > 1e-9)
         rotate(W, length(t), normalize(t));
@@ -1355,11 +1396,36 @@ foreach (int j; order) {
         N[j] = N[pj] + (G[j] - G[pj]) * C[pj];
         C[j] = W * C[pj];
     }
+    // A segment whose end would go into a collider turns back out of it (to Collision Margin
+    // off its surface); all above it turns with it.
+    int nx = point(0, "__next", j);
+    for (int it = 0; hascol && nx >= 0 && it < 6; it++) {
+        vector e = N[j] + (G[nx] - G[j]) * C[j];
+        int hp;
+        vector huv;
+        xyzdist(2, e, hp, huv);
+        if (hp < 0)
+            break;
+        vector hpos = primuv(2, "P", hp, huv);
+        vector hn = prim_normal(2, hp, huv);
+        float side = dot(e - hpos, hn);
+        if (side >= margin)
+            break;
+        vector v = e - N[j];
+        vector v2 = e + hn * (margin - side) - N[j];
+        if (length(v2) <= 1e-9)
+            break;
+        C[j] = C[j] * dihedral(v, normalize(v2) * length(v));
+    }
 }
 for (int j = 0; j < n; j++) {
     setpointattrib(0, "P", j, N[j]);
     setpointattrib(0, "transform", j, X[j] * C[j]);
     setpointattrib(0, "radius", j, R0[j]);
+    float s0 = 0;
+    if (posed && haspointattrib(1, "stress"))
+        s0 = point(1, "stress", j);
+    setpointattrib(0, "stress", j, s0 + sig[j]);
     if (hass)
         setpointattrib(0, "attach_scale", j, S[j]);
     if (posed)
@@ -1509,6 +1575,11 @@ for (int j = 0; j < n; j++) {
     setpointattrib(0, "P", j, N[j]);
     setpointattrib(0, "transform", j, X[j] * C[j]);
     setpointattrib(0, "radius", j, R[j]);
+    float s0 = 0;
+    if (posed && haspointattrib(1, "stress"))
+        s0 = point(1, "stress", j);
+    float sg = L[j] > 1e-9 ? E * Rs[j] * length(T[j]) / L[j] * 1e-6 : 0.0;
+    setpointattrib(0, "stress", j, s0 + sg);
     if (hass)
         setpointattrib(0, "attach_scale", j, S[j]);
     if (posed)
@@ -1735,21 +1806,27 @@ Labs Mesh Output:
 Rest Skeleton:
     The skeleton made from the tree (Hassan Tree Skeleton).
 Skeleton to Blow On:
-    Optional: the same skeleton in another pose (e.g. Tree Growth's second output).
+    Optional: the same skeleton in another pose (e.g. Tree Growth's or Tree Weight's second output).
+Colliders:
+    Optional: polygons the branches must not go into (a wall, a rock, a closed mesh of another
+    tree). A segment that would go in turns back out, with all above it.
 
 @outputs
 
 Tree in Wind:
-    The mesh moved by the wind.
+    The mesh moved by the wind, with the `stress` point attribute.
 Skeleton in Wind:
-    The skeleton moved by the wind; it also carries the leaf flutter for Tree Deform.
+    The skeleton moved by the wind; it also carries the leaf flutter for Tree Deform, and
+    `stress`: the bending stress at the wood's surface in MPa (E r times the curvature), added to
+    the stress of the skeleton blown on (Tree Weight's). Green wood breaks at about 30 to 50 MPa.
 
 @parameters
 
 Speed:
-    The mean wind speed at 10 m, in m/s (the tree in meters).
+    The mean wind speed at 10 m, in m/s (the tree in meters). Can be animated: gusts are carried
+    along the way the air really went, and the tree answers to the wind of the seconds before.
 Direction:
-    Where the wind blows to, in degrees around Y: 0 is +X, 90 is -Z.
+    Where the wind blows to, in degrees around Y: 0 is +X, 90 is -Z. Can be animated.
 Gustiness:
     How strong the gusts are next to the mean wind (turbulence intensity).
 Gust Size:
@@ -1760,6 +1837,8 @@ Damping:
     How fast a swing dies down (damping ratio; trees 0.05 to 0.3).
 Leaf Flutter:
     How much leaves twist on their own.
+Collision Margin:
+    How far branches keep off the colliders (fourth input), in meters.
 Seed:
     Another wind.
 Rigid Group:
@@ -1801,7 +1880,8 @@ Skeleton to Load:
 Loaded Tree:
     The mesh under its load.
 Loaded Skeleton:
-    The skeleton under its load.
+    The skeleton under its load, with `stress`: the bending stress at the wood's surface in MPa
+    (Tree Wind adds its own to it).
 
 @parameters
 
@@ -2018,10 +2098,10 @@ def build_growth(geo) -> str:
 
 def build_wind(geo) -> str:
     sub = geo.createNode("subnet", "hassan_tree_wind")
-    mesh, rest, posed = sub.indirectInputs()[:3]
+    mesh, rest, posed, col = sub.indirectInputs()[:4]
     links = _links(sub, rest)
     area = _wrangle(sub, "leaf_area", "detail", LEAF_AREA_VEX, links, links, mesh)
-    wind = _wrangle(sub, "wind", "detail", WIND_VEX, area, posed)
+    wind = _wrangle(sub, "wind", "detail", WIND_VEX, area, posed, col)
     result = _deform_net(sub, mesh, links, wind)
     check = _wrangle(sub, "check", "detail", WIND_CHECK_VEX, mesh, rest, posed)
     err = _error(sub, "needs_skeleton", result, check, [
@@ -2051,12 +2131,15 @@ def build_wind(geo) -> str:
     parms.append(_float("damping", "Damping", 0.12, 0.01, 0.5,
                         "How fast a swing dies down (damping ratio; trees 0.05 to 0.3).", strict=True))
     parms.append(_float("flutter", "Leaf Flutter", 1, 0, 2, "How much leaves twist on their own."))
+    parms.append(_float("collision_margin", "Collision Margin", 0.05, 0, 0.5,
+                        "How far branches keep off the colliders (fourth input), in meters."))
     parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
                     help="Another wind."))
     parms.append(_leaf_group())
     path = _asset(sub, "hassan::tree_wind", "hassan_tree_wind.hda", "Hassan Tree Wind",
-                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_WIND, inputs=(2, 3))
-    _labels(path, "hassan::tree_wind", ["Labs Mesh Output", "Rest Skeleton", "Skeleton to Blow On"],
+                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_WIND, inputs=(2, 4))
+    _labels(path, "hassan::tree_wind", ["Labs Mesh Output", "Rest Skeleton", "Skeleton to Blow On",
+                                        "Colliders"],
             ["Tree in Wind", "Skeleton in Wind"])
     return path
 

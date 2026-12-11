@@ -99,6 +99,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
     (Beer-Lambert); shaded shoots grow slower (*Light*) and branches the closing crown shades too
     deeply die and stay bare (*Self Pruning*). The tree carries `birth`, `age`, `light` and `dead`
     point attributes for shading, handed on by Deform, Wind and Weight
+  - **Tree Wind** takes animated Speed and Direction (gusts travel the way the air really went),
+    gives the bending stress `stress` in MPa (added to Tree Weight's), and keeps branches out of
+    colliders on a fourth input
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -503,6 +506,8 @@ MIT
   - **Tree Growth**는 이제 빛을 따라 자랍니다: 수관을 통과하는 하늘빛을 격자로 계산하고(Beer-Lambert),
     그늘진 가지는 느리게 자라며(*Light*) 수관이 닫혀 너무 어두워진 가지는 죽어 맨가지로 남습니다(*Self Pruning*).
     셰이딩용 `birth`, `age`, `light`, `dead` 점 속성이 붙고 Deform·Wind·Weight가 그대로 넘깁니다
+  - **Tree Wind**는 Speed·Direction 애니메이션을 받고(돌풍이 실제 공기 흐름을 따라 이동), 굽힘 응력 `stress`(MPa,
+    Tree Weight의 응력에 더함)를 내보내며, 네 번째 입력의 컬라이더 안으로 가지가 들어가지 않게 합니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
