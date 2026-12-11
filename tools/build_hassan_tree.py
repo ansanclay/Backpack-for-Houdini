@@ -7,6 +7,7 @@
     otls/hassan_tree_weight.hda    "Hassan Tree Weight"   (hassan::tree_weight)
     otls/hassan_tree_break.hda     "Hassan Tree Break"    (hassan::tree_break)
     otls/hassan_tree_season.hda    "Hassan Tree Season"   (hassan::tree_season)
+    otls/hassan_tree_prune.hda     "Hassan Tree Prune"    (hassan::tree_prune)
 
     hython tools/build_hassan_tree.py
 
@@ -2016,6 +2017,159 @@ i@__err = n == 0 ? 1 : (npoints(2) != n ? 2 : 0);
 """
 
 # ---------------------------------------------------------------------------------------------
+# Tree Prune
+
+# Which joints go (input 0: the rest skeleton with its links, 1: the grown skeleton or nothing,
+# 2: the cutter or nothing). A joint goes with the joint it grows from, or when a rule cuts it:
+# above Max Level, a branch starting below Lift Crown, a branch picked by Thinning, a dead or
+# shaded branch (Tree Growth's `dead` / `light`), a joint outside (or inside) the cutter, or a
+# joint in the Cut Group.
+PRUNE_VEX = r"""
+int n = npoints(0);
+int order[] = detail(0, "__order");
+int maxl = chi("../max_level");
+float lift = chf("../lift_crown");
+float thin = chf("../thinning");
+int thinl = chi("../thin_level");
+int rmdead = chi("../remove_dead");
+float minlight = chf("../min_light");
+int seed = chi("../seed");
+string grp = chs("../cut_group");
+int grown = npoints(1) == n;
+int hascut = nprimitives(2) > 0;
+int inside = chi("../keep_inside");
+
+float ground = 1e30;
+for (int j = 0; j < n; j++) {
+    vector p = point(0, "P", j);
+    ground = min(ground, p.y);
+}
+// the best light over each joint and all that grows from it
+float best[];
+resize(best, n);
+int haslight = grown && haspointattrib(1, "light");
+for (int j = 0; j < n; j++)
+    best[j] = haslight ? point(1, "light", j) : 1.0;
+for (int q = len(order) - 1; q >= 0; q--) {
+    int j = order[q];
+    int p = point(0, "__parent", j);
+    if (p >= 0)
+        best[p] = max(best[p], best[j]);
+}
+int picked[];
+resize(picked, n);
+if (grp != "")
+    foreach (int j; expandpointgroup(0, grp))
+        picked[j] = 1;
+
+int rm[];
+resize(rm, n);
+foreach (int j; order) {
+    int p = point(0, "__parent", j);
+    int r = point(0, "__root", j);
+    int lv = point(0, "branch_level", j);
+    vector pj = point(0, "P", j);
+    int cut = picked[j] || lv > maxl;
+    if (r == j && lv >= 1) {
+        if (pj.y < ground + lift)
+            cut = 1;
+        if (lv >= thinl && rand(set(j, seed, 5.3)) < thin)
+            cut = 1;
+        if (grown && rmdead && haspointattrib(1, "dead") && point(1, "dead", j) > 0.5)
+            cut = 1;
+        if (minlight > 0 && best[j] < minlight)
+            cut = 1;
+    }
+    if (hascut && lv >= 1) {
+        int hp;
+        vector huv;
+        xyzdist(2, pj, hp, huv);
+        if (hp >= 0) {
+            vector hpos = primuv(2, "P", hp, huv);
+            int isin = dot(pj - hpos, prim_normal(2, hp, huv)) < 0;
+            if (isin != inside)
+                cut = 1;
+        }
+    }
+    rm[j] = cut || (p >= 0 && rm[p]);
+    setpointattrib(0, "__cutc", j, rm[j] ? (p >= 0 && rm[p] ? -1 : j) : -1);
+}
+for (int j = 0; j < n; j++)
+    setpointattrib(0, "__rm", j, rm[j]);
+"""
+
+# The mesh goes where its joints go, but for a stub of wood just past each cut (Stub Length
+# beyond the wood a branch grows from); a polygon goes when most of its points do (a ring across
+# the cut stays), and the wood points it shared with what stays mark the cut.
+PRUNE_POINT_VEX = r"""
+int j0 = i@__j0;
+int r = 0;
+if (j0 >= 0) {
+    r = point(1, "__rm", j0);
+    if (r && point(1, "__cutc", j0) == j0 && !inpointgroup(0, "__rigid", @ptnum)) {
+        float stub = chf("../stub_length");
+        int pc = point(1, "__parent", j0);
+        if (point(1, "__root", j0) == j0 && pc >= 0)
+            stub += point(1, "radius", pc);
+        vector a = point(1, "P", j0), b = point(1, "P", i@__j1);
+        if (f@__t * distance(a, b) < stub)
+            r = 0;
+    }
+}
+i@__rmp = r;
+"""
+
+PRUNE_PRIM_VEX = r"""
+int pts[] = primpoints(0, @primnum);
+int c = 0;
+foreach (int p; pts)
+    c += point(0, "__rmp", p);
+int f = 2 * c > len(pts);
+for (int k = 0; k < len(pts); k++)
+    setvertexattrib(0, "__fv", -1, vertexindex(0, @primnum, k), f);
+i@__rm = f;
+"""
+
+PRUNE_EDGE_POINT_VEX = r"""
+int vs[] = pointvertices(0, @ptnum);
+int a = 0, b = 0;
+foreach (int v; vs) {
+    int f = vertex(0, "__fv", v);
+    a |= f == 0;
+    b |= f == 1;
+}
+i@__cutb = a && b && !inpointgroup(0, "__rigid", @ptnum);
+"""
+
+PRUNE_REMOVE_VEX = r"""
+if (i@__rm)
+    removeprim(0, @primnum, 1);
+"""
+
+PRUNE_EDGES_VEX = r"""
+for (int pr = 0; pr < nprimitives(0); pr++) {
+    int pts[] = primpoints(0, pr);
+    int m = len(pts);
+    for (int k = 0; k < m; k++) {
+        int a = pts[k], b = pts[(k + 1) % m];
+        if (point(0, "__cutb", a) && point(0, "__cutb", b))
+            setedgegroup(0, "__cut", a, b, 1);
+    }
+}
+"""
+
+# The joint at a cut stays (the stub follows it), what grew past it goes.
+PRUNE_SKELETON_VEX = r"""
+if (point(1, "__rm", @ptnum) && point(1, "__cutc", @ptnum) != @ptnum)
+    removepoint(0, @ptnum, 1);
+"""
+
+PRUNE_CHECK_VEX = r"""
+int n = npoints(1);
+i@__err = n == 0 ? 1 : (npoints(2) > 0 && npoints(2) != n ? 2 : 0);
+"""
+
+# ---------------------------------------------------------------------------------------------
 # Tree Season
 
 # Leaves and the wood they are fused to part: a point shared by a leaf and wood is split.
@@ -2642,6 +2796,67 @@ Rigid Group:
     The leaves (the Leaf Generator puts its cards in leaf).
 """
 
+HELP_PRUNE = """= Hassan Tree Prune =
+
+#type: node
+#context: sop
+#internal: hassan::tree_prune
+#icon: SOP/kinefx-jointdeform
+#tags: tree, labs, prune, cut, topiary
+
+\"\"\"Prunes a SideFX Labs tree: cuts branches away and closes the cuts.\"\"\"
+
+Connect the Labs tree's *Mesh Output* to the first input and its skeleton ([Hassan Tree Skeleton|Node:sop/hassan--tree_skeleton]) to the second. The third input is optional: the second output of [Hassan Tree Growth|Node:sop/hassan--tree_growth], whose `light` and `dead` the shade rules read. The fourth input is optional: a closed mesh to prune to (a hedge, a topiary shape, the space under a power line).
+
+A branch goes with everything that grows from it when a rule cuts it: above *Max Level*, starting below *Lift Crown* (clearing the trunk), picked by *Thinning*, dead or too deep in the shade, outside (or inside) the cutter, or in the *Cut Group* (joints of the rest skeleton). The mesh is cut where its joints are, leaving a short stub (*Stub Length* past the wood the branch grows from), and the cut is closed with a cap in the primitive group `wound` (for a lighter, ringed wood material).
+
+The second output is the rest skeleton without the joints cut away: use the two outputs as the mesh and rest skeleton of the other Hassan Tree nodes (Growth, Wind, Weight, Break) to move the pruned tree.
+
+@inputs
+
+Labs Mesh Output:
+    The tree's mesh (first output of the last Labs tree node).
+Rest Skeleton:
+    The skeleton made from the tree (Hassan Tree Skeleton).
+Grown Skeleton:
+    Optional: Tree Growth's second output, for the dead and shade rules.
+Cutter:
+    Optional: a closed mesh; joints outside it are cut (inside with Keep Inside off).
+
+@outputs
+
+Pruned Tree:
+    The mesh without what was cut, the cuts closed (group `wound`).
+Pruned Skeleton:
+    The rest skeleton without the joints cut away (the joint at each cut stays, for its stub).
+
+@parameters
+
+Max Level:
+    Branches above this level go (0 leaves the trunk alone).
+Lift Crown:
+    Branches that start lower than this above the tree's foot go, in meters.
+Thinning:
+    The part of the branches (from Thin Level up) that goes, picked at random.
+Thin Level:
+    The lowest level Thinning picks from.
+Remove Dead:
+    Branches Tree Growth says are dead go (third input).
+Min Light:
+    Branches whose best lit part gets less light than this go (third input's `light`; 0 off).
+Keep Inside:
+    With a cutter, keep what is inside it (off: keep what is outside).
+Cut Group:
+    Joints of the rest skeleton to cut at (a group or point numbers).
+Stub Length:
+    How much of a cut branch stays past the wood it grows from, in meters (a cut just outside the
+    branch collar, as arborists make it).
+Close Cuts:
+    Close each cut with a cap (group `wound`).
+Seed:
+    Another pick for Thinning.
+"""
+
 MODULE = "import hou\n"
 
 BREAK_MODULE = """import hou
@@ -2694,10 +2909,9 @@ def _links(sub, rest):
     return _wrangle(sub, "rest_order", "detail", ORDER_VEX, links)
 
 
-def _deform_net(sub, mesh, rest_links, target, attached=None):
-    """The Tree Deform network: `mesh` moved from `rest_links` (the rest skeleton with its
-    links) to `target`. Returns the deformed mesh. With `attached` (Tree Break), `target` carries
-    `broken` pieces: the mesh is split between them, and what stays follows `attached`."""
+def _bind_net(sub, mesh, rest_links):
+    """`mesh` bound to `rest_links` (the rest skeleton with its links): the joints each point
+    follows (i@__j0, i@__j1 and how far between, f@__t)."""
     owner = _wrangle(sub, "crossing_owner", "primitive", OWNER_VEX, mesh)
     split = sub.createNode("splitpoints", "crossing_split")
     split.parm("useattrib").set(1)
@@ -2708,7 +2922,14 @@ def _deform_net(sub, mesh, rest_links, target, attached=None):
     rigid = _wrangle(sub, "rigid", "detail", RIGID_VEX, owned)
     chain = _wrangle(sub, "bind_chain", "point", CHAIN_VEX, rigid, rest_links)
     anchor = _wrangle(sub, "bind_anchor", "detail", ANCHOR_VEX, chain)
-    bind = _wrangle(sub, "bind", "point", BIND_VEX, anchor, rest_links)
+    return _wrangle(sub, "bind", "point", BIND_VEX, anchor, rest_links)
+
+
+def _deform_net(sub, mesh, rest_links, target, attached=None):
+    """The Tree Deform network: `mesh` moved from `rest_links` (the rest skeleton with its
+    links) to `target`. Returns the deformed mesh. With `attached` (Tree Break), `target` carries
+    `broken` pieces: the mesh is split between them, and what stays follows `attached`."""
+    bind = _bind_net(sub, mesh, rest_links)
     aim = _wrangle(sub, "target_aim", "detail", AIM_VEX, target, rest_links)
     attach = _wrangle(sub, "target_attach", "detail", ATTACH_VEX, aim, rest_links)
     whole = None
@@ -3057,10 +3278,84 @@ def build_season(geo) -> str:
     return path
 
 
+def build_prune(geo) -> str:
+    sub = geo.createNode("subnet", "hassan_tree_prune")
+    mesh, rest, grown, cutter = sub.indirectInputs()[:4]
+    links = _links(sub, rest)
+    pick = _wrangle(sub, "pick", "detail", PRUNE_VEX, links, grown, cutter)
+    bind = _bind_net(sub, mesh, links)
+    pts = _wrangle(sub, "cut_points", "point", PRUNE_POINT_VEX, bind, pick)
+    prims = _wrangle(sub, "cut_prims", "primitive", PRUNE_PRIM_VEX, pts)
+    ring = _wrangle(sub, "cut_ring", "point", PRUNE_EDGE_POINT_VEX, prims)
+    split = sub.createNode("splitpoints", "cut_split")
+    split.parm("useattrib").set(1)
+    split.parm("attribname").set("__fv")
+    split.parm("tol").set(0.5)
+    split.setInput(0, ring)
+    gone = _wrangle(sub, "cut_away", "primitive", PRUNE_REMOVE_VEX, split)
+    edges = _wrangle(sub, "cut_edges", "detail", PRUNE_EDGES_VEX, gone)
+    cap = sub.createNode("polyfill", "close_cuts")
+    cap.parm("group").set("__cut")
+    cap.parm("fillmode").set(0)
+    cap.parm("completeloops").set(1)
+    cap.parm("patchgrouptoggle").set(1)
+    cap.parm("patchgroup").set("wound")
+    cap.setInput(0, edges)
+    sw = sub.createNode("switch", "caps")
+    sw.parm("input").setExpression('ch("../close_cuts")')
+    sw.setInput(0, edges)
+    sw.setInput(1, cap)
+    result = _clean(sub, "prune_clean", sw)
+    check = _wrangle(sub, "check", "detail", PRUNE_CHECK_VEX, mesh, rest, grown)
+    err = _error(sub, "needs_skeleton", result, check, [
+        "Connect the tree's skeleton (Hassan Tree Skeleton) to the second input.",
+        "The third input needs the same skeleton (Tree Growth's second output)."])
+    sub.createNode("output", "output0").setInput(0, err)
+    skel = _wrangle(sub, "pruned_skeleton", "point", PRUNE_SKELETON_VEX, rest, pick)
+    out1 = sub.createNode("output", "output1")
+    out1.parm("outputidx").set(1)
+    out1.setInput(0, skel)
+    sub.layoutChildren()
+
+    parms = hou.ParmTemplateGroup()
+    parms.append(_p(hou.IntParmTemplate, "max_level", "Max Level", 1, default_value=(10,), min=0,
+                    max=6, help="Branches above this level go (0 leaves the trunk alone)."))
+    parms.append(_float("lift_crown", "Lift Crown", 0, 0, 10,
+                        "Branches that start lower than this above the tree's foot go, in meters."))
+    parms.append(_float("thinning", "Thinning", 0, 0, 1,
+                        "The part of the branches (from Thin Level up) that goes, picked at random.",
+                        strict=True))
+    parms.append(_p(hou.IntParmTemplate, "thin_level", "Thin Level", 1, default_value=(2,), min=1,
+                    max=6, help="The lowest level Thinning picks from."))
+    parms.append(_p(hou.ToggleParmTemplate, "remove_dead", "Remove Dead", default_value=False,
+                    help="Branches Tree Growth says are dead go (third input)."))
+    parms.append(_float("min_light", "Min Light", 0, 0, 1,
+                        "Branches whose best lit part gets less light than this go (third input's "
+                        "light; 0 off).", strict=True))
+    parms.append(_p(hou.ToggleParmTemplate, "keep_inside", "Keep Inside", default_value=True,
+                    help="With a cutter, keep what is inside it (off: keep what is outside)."))
+    parms.append(_p(hou.StringParmTemplate, "cut_group", "Cut Group", 1, default_value=("",),
+                    help="Joints of the rest skeleton to cut at (a group or point numbers)."))
+    parms.append(_float("stub_length", "Stub Length", 0.05, 0, 0.5,
+                        "How much of a cut branch stays past the wood it grows from, in meters."))
+    parms.append(_p(hou.ToggleParmTemplate, "close_cuts", "Close Cuts", default_value=True,
+                    help="Close each cut with a cap (group wound)."))
+    parms.append(_p(hou.IntParmTemplate, "seed", "Seed", 1, default_value=(0,), min=0, max=100,
+                    help="Another pick for Thinning."))
+    parms.append(_leaf_group())
+    path = _asset(sub, "hassan::tree_prune", "hassan_tree_prune.hda", "Hassan Tree Prune",
+                  "SOP_kinefx-jointdeform", parms, MODULE, HELP_PRUNE, inputs=(2, 4))
+    _labels(path, "hassan::tree_prune", ["Labs Mesh Output", "Rest Skeleton", "Grown Skeleton",
+                                         "Cutter"],
+            ["Pruned Tree", "Pruned Skeleton"])
+    return path
+
+
 def build() -> list:
     geo = hou.node("/obj").createNode("geo", "build_hassan_tree")
     paths = [build_skeleton(geo), build_deform(geo), build_growth(geo), build_wind(geo),
-             build_weight(geo), build_break(geo), build_season(geo)]
+             build_weight(geo), build_break(geo), build_season(geo),
+             build_prune(geo)]
     geo.destroy()
     return paths
 

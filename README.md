@@ -109,6 +109,9 @@ A Houdini Python plugin that receives PBR materials from **[Moseng's Backpack](h
   - **Tree Season** turns the leaves in autumn, each in its own time (exposed leaves first):
     chlorophyll fades to the yellow carotenoids, sunlit leaves add red, then they brown and fall,
     swinging and rocking down with the wind to lie flat on the ground; animate *Autumn* 0 to 1
+  - **Tree Prune** cuts branches away (by level, lifting the crown, thinning, dead or shaded
+    wood, a cutter shape for topiary, or a joint group), leaving a short stub closed with a cap in
+    the `wound` group; its outputs are the mesh and rest skeleton for the other Tree nodes
 - **Pipeline HDAs** (`otls/hassan_*.hda`, built by `hython tools/build_hassan_pipeline.py` in
   Houdini 20.5). They read the scene's place in a Moseng's Backpack project — the nearest folder
   above the hip file with `cache/pipeline.json` (`hassan_hou/project.py`) — and write where the
@@ -521,6 +524,9 @@ MIT
   - **Tree Season**은 가을에 잎을 하나씩 제때 물들입니다(햇빛 받는 잎 먼저): 엽록소가 빠지며 노란 카로티노이드가
     드러나고, 햇빛 받은 잎은 붉어진 뒤 갈색이 되어 떨어집니다. 좌우로 흔들리며 바람에 실려 내려와 땅에
     눕습니다. *Autumn*을 0에서 1로 애니메이션하세요
+  - **Tree Prune**은 가지를 잘라냅니다(레벨, 수관 올리기, 솎아내기, 죽은·그늘진 가지, 토피어리용 커터 형상,
+    관절 그룹). 짧은 그루터기를 남기고 단면을 `wound` 그룹 캡으로 막으며, 두 출력은 다른 Tree 노드의
+    메쉬와 기본 골격으로 그대로 쓸 수 있습니다
 - **파이프라인 HDA**(`otls/hassan_*.hda`, Houdini 20.5에서 `hython tools/build_hassan_pipeline.py`로 빌드):
   씬이 Moseng's Backpack 프로젝트의 어디에 있는지 읽고(hip 위로 가장 가까운 `cache/pipeline.json`;
   `hassan_hou/project.py`), Project Browser가 버전별로 보여 주는 위치에 씁니다
