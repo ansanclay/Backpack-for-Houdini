@@ -27,7 +27,7 @@ whether it listens, along with Start and Stop buttons and the last thing that ha
 
 ## What Backpack can do with it
 
-In Backpack, open *Window → Blender* (wired to an Explorer like the Houdini panel).
+In Backpack, open *Window → Drop* (wired to an Explorer) and switch it to **Blender** at the top.
 
 | From Backpack | In Blender |
 |---|---|
