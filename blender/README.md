@@ -11,6 +11,7 @@ A Blender 4.2+ extension (tested with 5.3).
 Build the extension zip:
 
 ```
+mkdir -p dist
 blender --command extension build --source-dir blender/hassan_blender --output-dir dist
 ```
 
